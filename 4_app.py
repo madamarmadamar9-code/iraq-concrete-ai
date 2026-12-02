@@ -707,6 +707,7 @@ with col1:
     c_kg_net, s_m3_net, g_m3_net = 400.0, 0.410, 0.820
     custom_mix_ratio = "1:1.5:3"
     fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
+    rc_rebar_kg_m3 = 150.0
     slab_beam_type = "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)"
     upper_floor_slab = False
     spec_summary_ar = ""
@@ -735,6 +736,7 @@ with col1:
 
         if "الأعمدة" in item_choice:
             default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
+            default_rc_rebar = 150.0
         elif "السقوف" in item_choice:
             c_el1, c_el2 = st.columns(2)
             with c_el1:
@@ -746,10 +748,16 @@ with col1:
                 upper_floor_slab = st.checkbox("طوابق عليا (+15% لأجور قالب السقوف)", value=False)
             if "جسور" in slab_beam_type:
                 default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 11.00, 10.0, 7.0, 2
+                default_rc_rebar = 130.0
             else:
                 default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.25, 10.0, 10.0, 1
+                default_rc_rebar = 110.0
+        elif "الأسس المسلحة" in item_choice:
+            default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
+            default_rc_rebar = 85.0
         else:
             default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
+            default_rc_rebar = 0.0
 
         with st.expander("🧪 تخصيص نسب الخلط ومكونات 1 م³ والقالب (حسب توجيهات المهندس المشرف)", expanded=True):
             st.caption("تتحدث القيم تلقائياً عند تغيير فئة المقاومة أعلاه، ويمكنك تعديل أي رقم بحرية تامة:")
@@ -765,6 +773,8 @@ with col1:
                 g_m3_net = st.number_input("الحصى الصافي (م³ / م³)", min_value=0.20, max_value=1.50, value=float(preset_g), step=0.01, format="%.2f", key=f"grv_{g_key}")
             with mx5:
                 fw_ratio = st.number_input("القالب (م² / م³)", min_value=0.0, max_value=25.0, value=float(default_fw_ratio), step=0.25, format="%.2f", key=f"fw_{item_choice}_{slab_beam_type}")
+            if "المسلحة" in item_choice:
+                rc_rebar_kg_m3 = st.number_input("نسبة حديد التسليح القياسية للفقرة (كغم / م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}", help="تُستخدم لحساب كمية حديد التسليح بالطن والأشياش في البطاقة العلوية.")
 
         grade_short = concrete_grade.split("(")[0].strip()
         spec_summary_ar = f"مقاومة {grade_short} | خلطة {custom_mix_ratio} ({c_kg_net:.0f} كغم سمنت صافي/م³)"
@@ -872,25 +882,34 @@ with col2:
     status_badge = "🟢 نشرة رسمية معتمدة (وزارة التخطيط 2026)" if selected_year == 2026 else f"🔮 تنبؤ محرك Ridge لسنة {selected_year}"
     st.caption(f"المصدر: **{status_badge}** | المحافظة: **{selected_gov}** | معامل النقل: **{t_factor:.2f}**")
 
-    # بطاقات الأسعار والكميات القياسية (تظهر كمية حديد التسليح فقط عند اختيار فقرة الحديد)
-    if "حديد" in item_choice:
-        _kg_per_m_preview = (rebar_dia ** 2) / 162.0
-        _tot_ton_preview = ((count_num * length_m * _kg_per_m_preview) / 1000.0) * 1.05
-        _tot_bars_preview = math.ceil(((count_num * length_m) * 1.05) / rebar_bar_len)
+    gross_area_m2 = count_num * length_m * width_m
+    net_area_m2 = max(0.1, gross_area_m2 - openings_area)
+    vol_m3 = net_area_m2 * (thickness_cm / 100.0)
+
+    # بطاقات الأسعار والكميات القياسية (تظهر بطاقة كمية حديد التسليح مكان يومية الخلفة فقط عند اختيار فقرة تحتوي على حديد تسليح)
+    has_rebar_item = ("المسلحة" in item_choice) or ("حديد" in item_choice)
+    if has_rebar_item:
+        if "حديد" in item_choice:
+            _kg_per_m_preview = (rebar_dia ** 2) / 162.0
+            _tot_ton_preview = ((count_num * length_m * _kg_per_m_preview) / 1000.0) * 1.05
+            _tot_bars_preview = math.ceil(((count_num * length_m) * 1.05) / rebar_bar_len)
+            _rebar_delta_txt = f"النشرة: {p_rebar:,.0f} د/طن ({_tot_bars_preview} شيش)"
+        else:
+            _tot_ton_preview = ((vol_m3 * rc_rebar_kg_m3) / 1000.0) * 1.05
+            _kg_per_m_16 = (16 ** 2) / 162.0
+            _tot_bars_preview = math.ceil((_tot_ton_preview * 1000.0) / (_kg_per_m_16 * 12.0))
+            _rebar_delta_txt = f"~{_tot_bars_preview} شيش ({rc_rebar_kg_m3:.0f} كغم/م³)"
+
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
         m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
         m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
-        m4.metric("كمية حديد التسليح (قياسي)", f"{_tot_ton_preview:.3f} طن", f"النشرة: {p_rebar:,.0f} د/طن ({_tot_bars_preview} شيش)")
+        m4.metric("كمية حديد التسليح (قياسي)", f"{_tot_ton_preview:.3f} طن", _rebar_delta_txt)
     else:
         m1, m2, m3 = st.columns(3)
         m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
         m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
         m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
-
-    gross_area_m2 = count_num * length_m * width_m
-    net_area_m2 = max(0.1, gross_area_m2 - openings_area)
-    vol_m3 = net_area_m2 * (thickness_cm / 100.0)
 
     unit_label = "م³"
     final_qty = vol_m3
@@ -939,6 +958,12 @@ with col2:
             f"الحصى المدرج (صافي {g_m3_net:.2f} م³/م³ + هدر 8%): **{tot_gravel_m3:.2f} م³**",
             f"القالب الخشبي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³) + آليات الخلط والضخ والهزاز ({base_crew_days} يوم): **{(tot_wood_m3 * p_wood) + equip_total_cost:,.0f} د.ع**"
         ]
+        if "المسلحة" in item_choice:
+            est_rebar_ton = ((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05
+            est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((16 ** 2) / 162.0) * 12.0))
+            materials_breakdown.append(
+                f"كمية حديد التسليح القياسية للفقرة ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5%): **{est_rebar_ton:.3f} طن** (~**{est_rebar_bars} شيش** قطر 16 ملم × 12 م — تُسعّر ضمن فقرة الحديد)"
+            )
         trucks_info = [
             f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**",
             f"قلاب حصى (سعة 16 م³): **{math.ceil(tot_gravel_m3 / 16.0)} سيارة**"
