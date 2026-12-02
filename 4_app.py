@@ -49,15 +49,15 @@ st.markdown("""
         direction: rtl;
         margin-bottom: 6px;
     }
-    [data-testid="stMetricLabel"] {
-        font-size: 0.88rem !important;
+    [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] > div {
+        font-size: 0.86rem !important;
         white-space: normal !important;
         overflow: visible !important;
         text-overflow: clip !important;
         line-height: 1.3 !important;
     }
-    [data-testid="stMetricValue"] {
-        font-size: 1.22rem !important;
+    [data-testid="stMetricValue"], [data-testid="stMetricValue"] > div {
+        font-size: 1.20rem !important;
         font-weight: 700 !important;
         white-space: normal !important;
         overflow: visible !important;
@@ -66,10 +66,12 @@ st.markdown("""
         line-height: 1.35 !important;
         direction: rtl !important;
     }
-    [data-testid="stMetricDelta"] {
-        font-size: 0.85rem !important;
+    [data-testid="stMetricDelta"], [data-testid="stMetricDelta"] > div {
+        font-size: 0.82rem !important;
         white-space: normal !important;
         overflow: visible !important;
+        text-overflow: clip !important;
+        line-height: 1.3 !important;
     }
 
     /* تحسين العرض على شاشات الهاتف (Mobile Responsive) */
@@ -708,6 +710,8 @@ with col1:
     custom_mix_ratio = "1:1.5:3"
     fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
     rc_rebar_kg_m3 = 150.0
+    rc_rebar_dia = 16
+    rc_rebar_bar_len = 12.0
     slab_beam_type = "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)"
     upper_floor_slab = False
     spec_summary_ar = ""
@@ -774,7 +778,13 @@ with col1:
             with mx5:
                 fw_ratio = st.number_input("القالب (م² / م³)", min_value=0.0, max_value=25.0, value=float(default_fw_ratio), step=0.25, format="%.2f", key=f"fw_{item_choice}_{slab_beam_type}")
             if "المسلحة" in item_choice:
-                rc_rebar_kg_m3 = st.number_input("نسبة حديد التسليح القياسية للفقرة (كغم / م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}", help="تُستخدم لحساب كمية حديد التسليح بالطن والأشياش في البطاقة العلوية.")
+                rb_c1, rb_c2, rb_c3 = st.columns(3)
+                with rb_c1:
+                    rc_rebar_kg_m3 = st.number_input("نسبة التسليح (كغم/م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}")
+                with rb_c2:
+                    rc_rebar_dia = st.selectbox("قطر الشيش (ملم)", options=[10, 12, 16, 20, 25, 32], index=2, key=f"rc_dia_{item_choice}")
+                with rb_c3:
+                    rc_rebar_bar_len = st.number_input("طول الشيش (م)", min_value=6.0, max_value=18.0, value=12.0, step=1.0, key=f"rc_len_{item_choice}")
 
         grade_short = concrete_grade.split("(")[0].strip()
         spec_summary_ar = f"مقاومة {grade_short} | خلطة {custom_mix_ratio} ({c_kg_net:.0f} كغم سمنت صافي/م³)"
@@ -886,25 +896,25 @@ with col2:
     net_area_m2 = max(0.1, gross_area_m2 - openings_area)
     vol_m3 = net_area_m2 * (thickness_cm / 100.0)
 
-    # بطاقات الأسعار والكميات القياسية (تظهر بطاقة كمية حديد التسليح مكان يومية الخلفة فقط عند اختيار فقرة تحتوي على حديد تسليح)
+    # بطاقات الأسعار والكميات القياسية (تظهر بطاقة كمية حديد التسليح مع سعره الرسمي د/طن و د/كغم عند اختيار أي فقرة مسلحة أو حديد)
     has_rebar_item = ("المسلحة" in item_choice) or ("حديد" in item_choice)
     if has_rebar_item:
         if "حديد" in item_choice:
             _kg_per_m_preview = (rebar_dia ** 2) / 162.0
             _tot_ton_preview = ((count_num * length_m * _kg_per_m_preview) / 1000.0) * 1.05
             _tot_bars_preview = math.ceil(((count_num * length_m) * 1.05) / rebar_bar_len)
-            _rebar_delta_txt = f"النشرة: {p_rebar:,.0f} د/طن ({_tot_bars_preview} شيش)"
+            _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | {_tot_bars_preview} شيش ({rebar_dia} ملم)"
         else:
             _tot_ton_preview = ((vol_m3 * rc_rebar_kg_m3) / 1000.0) * 1.05
-            _kg_per_m_16 = (16 ** 2) / 162.0
-            _tot_bars_preview = math.ceil((_tot_ton_preview * 1000.0) / (_kg_per_m_16 * 12.0))
-            _rebar_delta_txt = f"~{_tot_bars_preview} شيش ({rc_rebar_kg_m3:.0f} كغم/م³)"
+            _kg_per_m_rc = (rc_rebar_dia ** 2) / 162.0
+            _tot_bars_preview = math.ceil((_tot_ton_preview * 1000.0) / (_kg_per_m_rc * rc_rebar_bar_len))
+            _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | ~{_tot_bars_preview} شيش ({rc_rebar_dia} ملم)"
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
         m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
         m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
-        m4.metric("كمية حديد التسليح (قياسي)", f"{_tot_ton_preview:.3f} طن", _rebar_delta_txt)
+        m4.metric(f"حديد التسليح ({p_rebar:,.0f} د/طن)", f"{_tot_ton_preview:.3f} طن", _rebar_delta_txt)
     else:
         m1, m2, m3 = st.columns(3)
         m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
@@ -960,9 +970,9 @@ with col2:
         ]
         if "المسلحة" in item_choice:
             est_rebar_ton = ((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05
-            est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((16 ** 2) / 162.0) * 12.0))
+            est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((rc_rebar_dia ** 2) / 162.0) * rc_rebar_bar_len))
             materials_breakdown.append(
-                f"كمية حديد التسليح القياسية للفقرة ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5%): **{est_rebar_ton:.3f} طن** (~**{est_rebar_bars} شيش** قطر 16 ملم × 12 م — تُسعّر ضمن فقرة الحديد)"
+                f"كمية حديد التسليح القياسية ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5%): **{est_rebar_ton:.3f} طن** (~**{est_rebar_bars} شيش** قطر {rc_rebar_dia} ملم × {rc_rebar_bar_len:.0f} م) | سعر النشرة: **{p_rebar:,.0f} د/طن** ({p_rebar/1000:,.0f} د/كغم)"
             )
         trucks_info = [
             f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**",
@@ -1075,7 +1085,7 @@ with col2:
         }
 
         materials_breakdown = [
-            f"الوزن الكلي للحديد (مع هدر 5%): **{tot_ton_with_waste:.3f} طن**",
+            f"الوزن الكلي للحديد (مع هدر 5%): **{tot_ton_with_waste:.3f} طن** (سعر النشرة: **{p_rebar:,.0f} د/طن** | **{p_rebar/1000:,.0f} د/كغم**)",
             f"عدد الأشياش (قطر {rebar_dia} ملم × {rebar_bar_len} م): **{total_bars_needed} شيش**",
             f"سيم التربيط القياسي ({binding_wire_kg:.1f} كغم): **{binding_wire_cost:,.0f} د.ع**"
         ]
