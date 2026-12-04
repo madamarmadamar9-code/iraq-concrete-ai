@@ -13,8 +13,8 @@ import streamlit as st
 # ==============================================================================
 # 1. محرك الصوت الواقعي (صوت عراقي بشري أونلاين + بديل محلي أوفلاين بدون نت)
 # ==============================================================================
-def generate_realistic_voice(text: str, voice_id: str = "ar-IQ-BasselNeural") -> tuple[bytes | None, str, str]:
-    clean_text = re.sub(r"[*#_`~>|]", " ", text)
+def generate_realistic_voice(text, voice_id="ar-IQ-BasselNeural"):
+    clean_text = re.sub(r"[*#_`~>|]", " ", str(text))
     clean_text = clean_text.replace("م³", "متر مكعب").replace("م²", "متر مربع")
     clean_text = clean_text.replace("د.ع", "دينار عراقي").replace("IQD", "دينار عراقي")
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
@@ -84,7 +84,7 @@ def generate_realistic_voice(text: str, voice_id: str = "ar-IQ-BasselNeural") ->
 # ==============================================================================
 # 2. محرك تحويل الصوت إلى نص (Speech-to-Text)
 # ==============================================================================
-def transcribe_audio_input(audio_bytes: bytes) -> str:
+def transcribe_audio_input(audio_bytes):
     try:
         import speech_recognition as sr
         recognizer = sr.Recognizer()
@@ -151,7 +151,7 @@ GRADE_PRESETS = {
 # ==============================================================================
 # 4. محلل الأوامر الصوتية والكتابية الذكي
 # ==============================================================================
-def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
+def parse_voice_engineering_command(text, gov_names):
     parsed = {
         "symbol": "C1",
         "item": "الأعمدة الخرسانية المسلحة (RC Columns)",
@@ -234,24 +234,24 @@ def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
 # 5. محرك الحسابات المطابق 100% لمعادلات الدليل القياسي العراقي في التطبيق
 # ==============================================================================
 def calculate_with_app_engine(
-    symbol: str,
-    item_choice: str,
-    grade_choice: str,
-    gov_name: str,
-    year: int,
-    month: int,
-    origin_choice: str,
-    profit_pct: int,
-    apply_transport: bool,
-    count_num: int,
-    length_m: float,
-    width_m: float,
-    thickness_cm: float,
-    ai_bundle: dict,
-    timeline_df: pd.DataFrame,
-    gov_df: pd.DataFrame,
-    origin_multipliers: dict,
-) -> dict:
+    symbol,
+    item_choice,
+    grade_choice,
+    gov_name,
+    year,
+    month,
+    origin_choice,
+    profit_pct,
+    apply_transport,
+    count_num,
+    length_m,
+    width_m,
+    thickness_cm,
+    ai_bundle,
+    timeline_df,
+    gov_df,
+    origin_multipliers,
+):
     sub_m = timeline_df[(timeline_df['Year'] == year) & (timeline_df['Month'] == month)]
     row_m = sub_m.iloc[0] if len(sub_m) > 0 else timeline_df.iloc[0]
 
@@ -465,7 +465,7 @@ def calculate_with_app_engine(
     }
 
 
-def build_robot_reports(res: dict) -> tuple[str, str]:
+def build_robot_reports(res):
     details_md = "\n".join([f"  - {d}" for d in res["details"]])
     written = (
         f"### 🤖 التقرير الهندسي والتسعير الذكي — رمز العنصر `{res['symbol']}`\n"
@@ -489,7 +489,7 @@ def build_robot_reports(res: dict) -> tuple[str, str]:
 
 
 # ==============================================================================
-# 6. واجهة الروبوت الصوتي التفاعلي الشامل
+# 6. واجهة الروبوت الصوتي التفاعلي الشامل (متوافقة مع جميع إصدارات Streamlit)
 # ==============================================================================
 def render_voice_robot_interface(
     ai_bundle=None,
@@ -498,7 +498,7 @@ def render_voice_robot_interface(
     origin_multipliers=None,
 ):
     st.markdown("## 🤖 المهندس الصوتي الذكي (منظومة التسعير القياسي والتنبؤ 2026 - 2030)")
-    st.caption("اختر صوت الروبوت، ثم أدخل الرمز والفقرة والأبعاد يدوياً أو تحدّث بالصوت ليحسب الروبوت كل التفاصيل وينطقها فوراً.")
+    st.caption("اختر صوت الروبوت، ثم أدخل الرمز والفقرة والأبعاد يدوياً أو اكتب/تحدّث الطلب ليحسب الروبوت كل التفاصيل وينطقها فوراً.")
 
     if origin_multipliers is None:
         origin_multipliers = {
@@ -512,7 +512,7 @@ def render_voice_robot_interface(
     if "robot_messages" not in st.session_state:
         welcome = (
             "أهلاً بك في منظومة الذكاء الاصطناعي للتسعير الهندسي وحساب الكميات وفق الدليل القياسي العراقي. "
-            "أنا المهندس الصوتي الذكي؛ يمكنك التحدث معي بالصوت أو إدخال رمز العنصر والفقرة والأبعاد والمحافظة وسنة التنبؤ وسأحسب لك كل التفاصيل وأنطقها فوراً."
+            "أنا المهندس الصوتي الذكي؛ يمكنك إدخال رمز العنصر والفقرة والأبعاد والمحافظة وسنة التنبؤ وسأحسب لك كل التفاصيل وأنطقها فوراً."
         )
         st.session_state.robot_messages = [{"role": "assistant", "content": welcome, "spoken": welcome}]
 
@@ -528,7 +528,8 @@ def render_voice_robot_interface(
         )
         voice_id = "ar-IQ-BasselNeural" if "باسل" in voice_choice else "ar-IQ-RanaNeural"
     with v_col2:
-        auto_speak = st.toggle("تشغيل النطق الصوتي تلقائياً 🔊", value=True)
+        st.write("")
+        auto_speak = st.checkbox("تشغيل النطق الصوتي تلقائياً 🔊", value=True)
 
     tab_manual_robot, tab_voice_robot = st.tabs([
         "📐 إدخال الرمز والفقرة والأبعاد داخل الروبوت",
@@ -565,7 +566,7 @@ def render_voice_robot_interface(
         with r_d4:
             el_thk = st.number_input("السمك / الارتفاع (سم):", min_value=0.5, max_value=5000.0, value=350.0, step=5.0)
 
-        if st.button("🚀 احسب بالذكاء الاصطناعي وانطق التقرير الهندسي", type="primary", use_container_width=True):
+        if st.button("🚀 احسب بالذكاء الاصطناعي وانطق التقرير الهندسي"):
             res = calculate_with_app_engine(
                 symbol=el_symbol.strip() or "C1",
                 item_choice=el_item,
@@ -596,27 +597,35 @@ def render_voice_robot_interface(
 
     with tab_voice_robot:
         st.info(
-            "💡 **تحدث بالمايكروفون أو اكتب جملة مباشرة مثل:**\n"
+            "💡 **اكتب أو تحدّث جملة هندسية مباشرة مثل:**\n"
             "- *احسب أعمدة رمز C1 عدد 4 طول 0.4 عرض 0.5 ارتفاع 3.5 في بغداد سنة 2027 عيار C30*\n"
             "- *أسس مسلحة رمز F1 عدد 6 طول 2 عرض 2 سمك 50 في المثنى سنة 2026*"
         )
 
         if hasattr(st, "audio_input"):
-            audio_in = st.audio_input("اضغط على المايكروفون وتحدث طلبك الهندسي:")
-            if audio_in is not None:
-                a_id = hash(audio_in.getvalue())
-                if st.session_state.get("robot_last_audio") != a_id:
-                    st.session_state.robot_last_audio = a_id
-                    with st.spinner("جارٍ تحليل صوتك وفهم المعطيات الهندسية..."):
-                        heard = transcribe_audio_input(audio_in.getvalue())
-                    if heard:
-                        st.success(f"تم سماع: **{heard}**")
-                        st.session_state.robot_pending_cmd = heard
-                    else:
-                        st.warning("تعذر التقاط الصوت (تأكد من الاتصال بالإنترنت) أو اكتب طلبك في الخانة أدناه.")
+            try:
+                audio_in = st.audio_input("اضغط على المايكروفون وتحدث طلبك الهندسي:")
+                if audio_in is not None:
+                    a_id = hash(audio_in.getvalue())
+                    if st.session_state.get("robot_last_audio") != a_id:
+                        st.session_state.robot_last_audio = a_id
+                        with st.spinner("جارٍ تحليل صوتك وفهم المعطيات الهندسية..."):
+                            heard = transcribe_audio_input(audio_in.getvalue())
+                        if heard:
+                            st.success(f"تم سماع: **{heard}**")
+                            st.session_state.robot_pending_cmd = heard
+                        else:
+                            st.warning("تعذر التقاط الصوت (تأكد من الاتصال بالإنترنت) أو اكتب طلبك في الخانة أدناه.")
+            except Exception:
+                pass
 
-        free_txt = st.chat_input("اكتب طلبك الهندسي للروبوت هنا...")
-        cmd = free_txt or st.session_state.pop("robot_pending_cmd", None)
+        free_txt = st.text_input(
+            "اكتب طلبك الهندسي للروبوت هنا:",
+            placeholder="مثال: احسب أعمدة رمز C1 عدد 4 طول 0.4 عرض 0.5 ارتفاع 3.5 في بغداد سنة 2027 عيار C30",
+            key="robot_free_text_input"
+        )
+        send_clicked = st.button("📨 إرسال الطلب إلى المهندس الصوتي")
+        cmd = (free_txt.strip() if send_clicked and free_txt.strip() else None) or st.session_state.pop("robot_pending_cmd", None)
 
         if cmd:
             st.session_state.robot_messages.append({"role": "user", "content": cmd})
@@ -682,14 +691,25 @@ def render_voice_robot_interface(
 
     st.divider()
     for idx, msg in enumerate(st.session_state.robot_messages):
-        with st.chat_message(msg["role"], avatar="🤖" if msg["role"] == "assistant" else "👷"):
+        if msg["role"] == "user":
+            st.markdown(
+                f'<div style="background-color:#EFF6FF; border-right:4px solid #1D4ED8; padding:10px 14px; border-radius:8px; margin-bottom:8px;">'
+                f'<strong>👷 المهندس:</strong> {msg["content"]}</div>',
+                unsafe_allow_html=True
+            )
+        else:
+            st.markdown(
+                '<div style="background-color:#F8FAFC; border-right:4px solid #0EA5E9; padding:12px 16px; border-radius:8px; margin-bottom:6px;">'
+                '<strong>🤖 المهندس الصوتي الذكي:</strong></div>',
+                unsafe_allow_html=True
+            )
             st.markdown(msg["content"])
-            if msg["role"] == "assistant" and idx == len(st.session_state.robot_messages) - 1 and auto_speak:
+            if idx == len(st.session_state.robot_messages) - 1 and auto_speak:
                 spoken_text = msg.get("spoken", msg["content"])
                 audio_bytes, mime_type, engine_label = generate_realistic_voice(spoken_text, voice_id=voice_id)
                 if audio_bytes:
                     try:
                         st.audio(audio_bytes, format=mime_type, autoplay=True)
-                    except TypeError:
+                    except Exception:
                         st.audio(audio_bytes, format=mime_type)
                     st.caption(f"🔊 وضع الصوت النشط: {engine_label}")
