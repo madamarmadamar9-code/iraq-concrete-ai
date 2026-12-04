@@ -687,19 +687,37 @@ with col1:
 
     apply_regional_transport = st.checkbox("تطبيق معامل النقل الإقليمي للمحافظة على أسعار المواد", value=False, help="اتركه غير مفعّل لمطابقة أسعار نشرة وزارة التخطيط حرفياً دون أي تعديل.")
 
-    # شريحة التحكم بالكادر التنفيذي والحراس أسفل منشأ المواد مباشرة
-    with st.expander("👷 كادر العمل والحراس (افتراضي: الدليل القياسي — افتح للتزويد)", expanded=False):
-        st.caption("يعمل البرنامج تلقائياً بكادر الدليل القياسي العراقي. يمكنك زيادة عدد الفرق لتسريع الإنجاز وتقليل مدة العمل، أو إضافة عمال وحراس عند الحاجة:")
+    # شريحة التحكم بمدة التنفيذ بالأيام وكادر العمل والحراس (تعمل لجميع الفقرات)
+    with st.expander("👷 مدة التنفيذ بالأيام وكادر العمل والحراس (افتراضي: الدليل القياسي — افتح للتعديل)", expanded=False):
+        st.caption("يمكنك ترك المدة (0) ليحسبها البرنامج تلقائياً حسب الدليل القياسي، أو تحديد أي عدد أيام تريده (مثل 15 يوم أو 365 يوم) مع تزويد أو تقليل العمال:")
+        c_days1, c_days2 = st.columns([1.1, 1.4])
+        with c_days1:
+            custom_days = st.number_input(
+                "تحديد مدة التنفيذ بالأيام (0 = تلقائي قياسي)",
+                min_value=0, max_value=3650, value=0, step=1,
+                help="اكتب 0 للحساب التلقائي حسب الدليل القياسي، أو اكتب أي عدد أيام تريده (15، 20، 365...)."
+            )
+        with c_days2:
+            days_mode = st.selectbox(
+                "تأثير تغيير الأيام على الخلفة والعمال",
+                options=[
+                    "تثبيت حجم العمل الكلي (توزيع الكادر على الأيام المحددة)",
+                    "احتساب أجور الخلفة والعمال على نفس عدد الأيام المحدد مباشرة"
+                ],
+                index=0,
+                help="الخيار الأول يحافظ على مجموع أيام عمل الدليل القياسي ويقلل/يزيد أيام الإشراف والحراسة فقط؛ الخيار الثاني يجعل أيام عمل الخلفة والعمال مطابقة لعدد الأيام الذي كتبته."
+            )
+
         c_cw1, c_cw2 = st.columns(2)
         with c_cw1:
             num_crews = st.number_input("عدد فرق العمل المتزامنة", min_value=1, max_value=20, value=1, step=1, help="1 = فرقة واحدة حسب الدليل القياسي. زيادتها تقلل مدة التنفيذ وأيام الإشراف والحراسة.")
         with c_cw2:
-            extra_guards = st.number_input("حراس إضافيون للموقع", min_value=0, max_value=10, value=0, step=1, help="الافتراضي 1 حارس يومياً حسب جدول المحافظة.")
+            extra_guards = st.number_input("تعديل الحراس يومياً (-1 للإلغاء / + للزيادة)", min_value=-1, max_value=10, value=0, step=1, help="الافتراضي 1 حارس يومياً حسب جدول المحافظة.")
         c_cw3, c_cw4 = st.columns(2)
         with c_cw3:
-            extra_skilled = st.number_input("عمال ماهرون / خلفات إضافيون (لكل فرقة)", min_value=0, max_value=20, value=0, step=1)
+            extra_skilled = st.number_input("تعديل العمال الماهرين / الخلفات (- للتقليل / + للزيادة)", min_value=-10, max_value=20, value=0, step=1)
         with c_cw4:
-            extra_unskilled = st.number_input("عمال غير ماهرين إضافيون (لكل فرقة)", min_value=0, max_value=30, value=0, step=1)
+            extra_unskilled = st.number_input("تعديل العمال غير الماهرين (- للتقليل / + للزيادة)", min_value=-20, max_value=30, value=0, step=1)
 
     st.divider()
     st.header("2️⃣ إدخال أبعاد ومواصفات الفقرة")
@@ -926,6 +944,7 @@ with col2:
     mat_cost = 0.0
     labor_cost = 0.0
     base_crew_days = 1
+    std_unskilled_per_crew = 2
     materials_breakdown = []
     trucks_info = []
     labor_days_info = {}
@@ -949,6 +968,7 @@ with col2:
         fw_days   = max(1, math.ceil((fw_area_m2 / fw_prod) * floor_mult)) if fw_area_m2 > 0 else 0
         pour_days = max(1, math.ceil(final_qty / 160.0))
         base_crew_days = max(1, fw_days + pour_days)
+        std_unskilled_per_crew = fw_unskilled_per_crew
 
         equip_daily_rate = 65000.0
         equip_total_cost = base_crew_days * equip_daily_rate
@@ -1031,6 +1051,7 @@ with col2:
         tot_sand_m3 = (final_qty * sand_per_unit_m3) * 1.08
 
         base_crew_days = max(1, math.ceil(final_qty / prod_rate))
+        std_unskilled_per_crew = unskilled_per_crew
         scaff_water_cost = base_crew_days * 15000.0
 
         if "عادي" in brick_type:
@@ -1079,6 +1100,7 @@ with col2:
 
         mat_cost = (tot_ton_with_waste * p_rebar) + binding_wire_cost
         base_crew_days = max(1, math.ceil(tot_ton_with_waste / 0.5))
+        std_unskilled_per_crew = 4
         labor_days_info = {
             "عامل ماهر (حداد)": base_crew_days * 1,
             "عامل غير ماهر": base_crew_days * 4,
@@ -1096,6 +1118,7 @@ with col2:
         final_qty = net_area_m2
         asphalt_ton = vol_m3 * 2.35 * 1.03
         base_crew_days = max(1, math.ceil(final_qty / 200.0))
+        std_unskilled_per_crew = 4
         paver_roller_cost = base_crew_days * 180000.0
         mat_cost = (asphalt_ton * p_asphalt) + paver_roller_cost
         labor_days_info = {
@@ -1116,6 +1139,7 @@ with col2:
             cem_ton = final_qty * 0.009 * 1.05
             sand_m3 = final_qty * 0.025 * 1.08
             base_crew_days = max(1, math.ceil(final_qty / 20.0))
+            std_unskilled_per_crew = 2
             scaff_cost = base_crew_days * 12000.0
             mat_cost = (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + scaff_cost
             labor_days_info = {"عامل ماهر (خلفة لبّاخ)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 2}
@@ -1128,6 +1152,7 @@ with col2:
         elif "البياض" in finishing_subtype:
             gypsum_ton = (final_qty * 0.025) * 1.08
             base_crew_days = max(1, math.ceil(final_qty / 18.0))
+            std_unskilled_per_crew = 2
             scaff_cost = base_crew_days * 12000.0
             mat_cost = (gypsum_ton * p_gypsum) + scaff_cost
             labor_days_info = {"عامل ماهر (خلفة بيّاض)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 2}
@@ -1139,6 +1164,7 @@ with col2:
         else:
             paint_liters = math.ceil((final_qty * paint_coats * 0.13) * 1.05)
             base_crew_days = max(1, math.ceil(final_qty / 40.0))
+            std_unskilled_per_crew = 1
             scaff_cost = base_crew_days * 10000.0
             mat_cost = (paint_liters * p_paint) + scaff_cost
             labor_days_info = {"عامل ماهر (خلفة صبّاغ)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 1}
@@ -1155,6 +1181,7 @@ with col2:
         cem_ton = final_qty * 0.018 * 1.05
         sand_m3 = final_qty * 0.060 * 1.08
         base_crew_days = max(1, math.ceil(final_qty / 12.0))
+        std_unskilled_per_crew = 3
         grout_water_cost = base_crew_days * 10000.0
         mat_cost = (tile_area_with_waste * p_ceramic) + (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + grout_water_cost
         labor_days_info = {"عامل ماهر (خلفة مبلّط)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 3}
@@ -1171,6 +1198,7 @@ with col2:
         if "دفن" in earthwork_subtype:
             loose_soil_m3 = final_qty * 1.20
             base_crew_days = max(1, math.ceil(final_qty / 160.0))
+            std_unskilled_per_crew = 3
             compactor_cost = base_crew_days * 75000.0
             mat_cost = (loose_soil_m3 * (p_sand * 0.70)) + compactor_cost
             labor_days_info = {"عامل غير ماهر": base_crew_days * 3}
@@ -1182,6 +1210,7 @@ with col2:
         else:
             loose_soil_m3 = final_qty * 1.25
             base_crew_days = max(1, math.ceil(final_qty / 40.0))
+            std_unskilled_per_crew = 3
             excavator_cost = base_crew_days * 120000.0
             mat_cost = excavator_cost
             labor_days_info = {"عامل ماهر (مشغّل حفارة)": base_crew_days * 1, "عامل غير ماهر (تعديل)": base_crew_days * 3}
@@ -1191,12 +1220,48 @@ with col2:
             ]
             trucks_info = [f"قلاب نقل أنقاض وتراب (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
 
-    # تطبيق تزويد الكادر أو عدد الفرق المتزامنة لتسريع العمل (الافتراضي = 1 فرقة و 0 إضافي حسب الدليل القياسي)
-    site_days = max(1, math.ceil(base_crew_days / num_crews))
-    if extra_skilled > 0:
-        labor_days_info["عامل ماهر إضافي (تزويد الكادر)"] = base_crew_days * extra_skilled
-    if extra_unskilled > 0:
-        labor_days_info["عامل غير ماهر إضافي (تزويد الكادر)"] = base_crew_days * extra_unskilled
+    # تطبيق مدة التنفيذ المخصصة (إن وُجدت) وتعديل الكادر بالزيادة أو التقليل لجميع الفقرات
+    if custom_days > 0:
+        site_days = int(custom_days)
+    else:
+        site_days = max(1, math.ceil(base_crew_days / num_crews))
+
+    if custom_days > 0 and "نفس عدد الأيام" in days_mode:
+        new_labor_info = {}
+        for role in labor_days_info.keys():
+            if "ماهر (" in role:
+                per_day = max(0, (1 * num_crews) + extra_skilled)
+                new_labor_info[role] = site_days * per_day
+            elif "شبه" in role:
+                new_labor_info[role] = site_days * (1 * num_crews)
+            else:
+                per_day = max(0, (std_unskilled_per_crew * num_crews) + extra_unskilled)
+                new_labor_info[role] = site_days * per_day
+        if extra_skilled > 0 and not any("ماهر (" in r for r in new_labor_info):
+            new_labor_info["عامل ماهر إضافي (تعديل الكادر)"] = site_days * extra_skilled
+        if extra_unskilled > 0 and not any(("ماهر (" not in r and "شبه" not in r) for r in new_labor_info):
+            new_labor_info["عامل غير ماهر إضافي (تعديل الكادر)"] = site_days * extra_unskilled
+        labor_days_info = new_labor_info
+    else:
+        if extra_skilled != 0:
+            applied_sk = False
+            for role in list(labor_days_info.keys()):
+                if "ماهر (" in role:
+                    labor_days_info[role] = max(0, labor_days_info[role] + (site_days * extra_skilled))
+                    applied_sk = True
+                    break
+            if not applied_sk and extra_skilled > 0:
+                labor_days_info["عامل ماهر إضافي (تعديل الكادر)"] = site_days * extra_skilled
+
+        if extra_unskilled != 0:
+            applied_un = False
+            for role in list(labor_days_info.keys()):
+                if "ماهر (" not in role and "شبه" not in role:
+                    labor_days_info[role] = max(0, labor_days_info[role] + (site_days * extra_unskilled))
+                    applied_un = True
+                    break
+            if not applied_un and extra_unskilled > 0:
+                labor_days_info["عامل غير ماهر إضافي (تعديل الكادر)"] = site_days * extra_unskilled
 
     labor_cost = 0.0
     for role, days in labor_days_info.items():
@@ -1207,8 +1272,8 @@ with col2:
         else:
             labor_cost += days * w_unskilled
 
-    # حساب أجور الكادر الإشرافي والإداري والحراسة (تتقلص أيام الإشراف عند زيادة فرق العمل لتسريع الإنجاز)
-    total_guards_per_day = 1 + extra_guards
+    # حساب أجور الكادر الإشرافي والإداري والحراسة على عدد أيام التنفيذ المعتمد
+    total_guards_per_day = max(0, 1 + extra_guards)
     supervision_cost = site_days * (w_engineer + w_admin + (total_guards_per_day * w_guard))
 
     direct_cost = mat_cost + labor_cost + supervision_cost
@@ -1253,7 +1318,8 @@ with col2:
     r1, r2, r3 = st.columns(3)
     r1.metric(f"الكمية ({unit_label}) | المساحة", f"{final_qty:,.2f} {unit_label}", f"المساحة: {net_area_m2:,.1f} م²")
     r2.metric(f"سعر الوحدة القياسي (دينار/{unit_label})", f"{unit_price_final:,.0f} د.ع", f"تقدير {ai_model_name}: {ai_unit_pred:,.0f} د.ع")
-    r3.metric("الكلفة الإجمالية للفقرة", f"{total_part_price:,.0f} د.ع", f"مدة التنفيذ: {site_days} يوم ({num_crews} فرقة)")
+    days_source_lbl = "مدة مخصصة" if custom_days > 0 else f"{num_crews} فرقة قياسية"
+    r3.metric("الكلفة الإجمالية للفقرة", f"{total_part_price:,.0f} د.ع", f"مدة التنفيذ: {site_days} يوم ({days_source_lbl})")
 
     with st.expander("🔍 عرض التحليل القياسي الكامل (المواد، السيارات، الكادر التنفيذي، الكادر الإشرافي، الأرباح)", expanded=True):
         c_an1, c_an2 = st.columns(2)
@@ -1264,7 +1330,7 @@ with col2:
             for tr in trucks_info:
                 st.write(f"- 🚛 {tr}")
         with c_an2:
-            st.markdown(f"**👷 الكادر التنفيذي المباشر ({selected_gov} — {num_crews} فرقة):**")
+            st.markdown(f"**👷 الكادر التنفيذي المباشر ({selected_gov} — {days_source_lbl}):**")
             for role, days in labor_days_info.items():
                 if "ماهر (" in role:
                     rate = w_skilled
