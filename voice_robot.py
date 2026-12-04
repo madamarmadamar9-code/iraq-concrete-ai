@@ -2,24 +2,137 @@ import os
 import re
 import io
 import math
+import base64
 import asyncio
 import tempfile
 import threading
 import pandas as pd
 import numpy as np
 import streamlit as st
+import streamlit.components.v1 as components
 
 
 # ==============================================================================
-# 1. محرك الصوت الواقعي (صوت عراقي بشري أونلاين + بديل محلي أوفلاين بدون نت)
+# 1. محوّل الأرقام إلى كلمات عربية طبيعية (لينطق الروبوت الرقم كاملاً لا رقماً رقماً)
 # ==============================================================================
-def generate_realistic_voice(text, voice_id="ar-IQ-BasselNeural"):
+def _under_1000_to_arabic(n: int) -> str:
+    ones = ["", "واحد", "اثنين", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"]
+    teens = [
+        "عشرة", "إحدى عشر", "اثنا عشر", "ثلاثة عشر", "أربعة عشر",
+        "خمسة عشر", "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"
+    ]
+    tens = ["", "", "عشرين", "ثلاثين", "أربعين", "خمسين", "ستين", "سبعين", "ثمانين", "تسعين"]
+    hundreds = ["", "مية", "ميتين", "ثلاثمية", "أربعمية", "خمسمية", "ستمية", "سبعمية", "ثمنمية", "تسعمية"]
+
+    parts = []
+    h = n // 100
+    rem = n % 100
+    if h > 0:
+        parts.append(hundreds[h])
+
+    if rem > 0:
+        if rem < 10:
+            parts.append(ones[rem])
+        elif rem < 20:
+            parts.append(teens[rem - 10])
+        else:
+            t = rem // 10
+            o = rem % 10
+            if o > 0:
+                parts.append(f"{ones[o]} و{tens[t]}")
+            else:
+                parts.append(tens[t])
+
+    return " و".join(parts)
+
+
+def number_to_arabic_speech(value: float | int) -> str:
+    try:
+        val = round(float(value), 2)
+    except Exception:
+        return str(value)
+
+    if val < 0:
+        return "سالب " + number_to_arabic_speech(abs(val))
+
+    int_part = int(val)
+    frac_part = int(round((val - int_part) * 100))
+    if frac_part == 100:
+        int_part += 1
+        frac_part = 0
+
+    if int_part == 0:
+        int_words = "صفر"
+    else:
+        chunks = []
+        billions = int_part // 1_000_000_000
+        millions = (int_part % 1_000_000_000) // 1_000_000
+        thousands = (int_part % 1_000_000) // 1_000
+        rest = int_part % 1_000
+
+        if billions > 0:
+            if billions == 1:
+                chunks.append("مليار")
+            elif billions == 2:
+                chunks.append("مليارين")
+            elif 3 <= billions <= 10:
+                chunks.append(f"{_under_1000_to_arabic(billions)} مليارات")
+            else:
+                chunks.append(f"{_under_1000_to_arabic(billions)} مليار")
+
+        if millions > 0:
+            if millions == 1:
+                chunks.append("مليون")
+            elif millions == 2:
+                chunks.append("مليونين")
+            elif 3 <= millions <= 10:
+                chunks.append(f"{_under_1000_to_arabic(millions)} ملايين")
+            else:
+                chunks.append(f"{_under_1000_to_arabic(millions)} مليون")
+
+        if thousands > 0:
+            if thousands == 1:
+                chunks.append("ألف")
+            elif thousands == 2:
+                chunks.append("ألفين")
+            elif 3 <= thousands <= 10:
+                chunks.append(f"{_under_1000_to_arabic(thousands)} آلاف")
+            else:
+                chunks.append(f"{_under_1000_to_arabic(thousands)} ألف")
+
+        if rest > 0:
+            chunks.append(_under_1000_to_arabic(rest))
+
+        int_words = " و".join(chunks)
+
+    if frac_part == 0:
+        return int_words
+    if frac_part == 50:
+        return "نص" if int_part == 0 else f"{int_words} ونص"
+    if frac_part % 10 == 0:
+        tenths_word = _under_1000_to_arabic(frac_part // 10)
+        return f"{tenths_word} بالعشرة" if int_part == 0 else f"{int_words} فاصلة {tenths_word}"
+
+    hundredths_word = _under_1000_to_arabic(frac_part)
+    return f"{hundredths_word} بالمية" if int_part == 0 else f"{int_words} فاصلة {hundredths_word}"
+
+
+def symbol_to_arabic_speech(symbol: str) -> str:
+    m = re.match(r"^([A-Za-z]+)(\d+)$", symbol.strip())
+    if not m:
+        return symbol
+    letters, digits = m.group(1).upper(), int(m.group(2))
+    return f"{' '.join(letters)} {number_to_arabic_speech(digits)}"
+
+
+# ==============================================================================
+# 2. محرك الصوت الهادئ والواقعي (صوت عراقي بشري + تشغيل فوري بدون واجهة بصمة)
+# ==============================================================================
+def generate_realistic_voice(text: str, voice_id: str = "ar-IQ-BasselNeural") -> tuple[bytes | None, str]:
     clean_text = re.sub(r"[*#_`~>|]", " ", str(text))
-    clean_text = clean_text.replace("م³", "متر مكعب").replace("م²", "متر مربع")
-    clean_text = clean_text.replace("د.ع", "دينار عراقي").replace("IQD", "دينار عراقي")
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
 
-    # المحاولة الأولى: صوت عراقي بشري واقعي (Online - Edge Neural TTS)
+    # المحاولة الأولى: صوت عراقي بشري هادئ وواضح (Edge Neural TTS)
     try:
         import edge_tts
 
@@ -27,7 +140,7 @@ def generate_realistic_voice(text, voice_id="ar-IQ-BasselNeural"):
             tmp_path = tmp.name
 
         async def _synthesize():
-            communicate = edge_tts.Communicate(clean_text, voice_id, rate="+0%", pitch="+0Hz")
+            communicate = edge_tts.Communicate(clean_text, voice_id, rate="-8%", pitch="-2Hz")
             await communicate.save(tmp_path)
 
         try:
@@ -54,11 +167,11 @@ def generate_realistic_voice(text, voice_id="ar-IQ-BasselNeural"):
             audio_data = f.read()
         os.remove(tmp_path)
         if audio_data:
-            return audio_data, "audio/mp3", "صوت عراقي واقعي (Online Neural)"
+            return audio_data, "audio/mp3"
     except Exception:
         pass
 
-    # المحاولة الثانية: صوت محلي يعمل بدون إنترنت نهائياً (Offline - pyttsx3)
+    # المحاولة الثانية: صوت محلي يعمل بدون إنترنت (Offline Local)
     try:
         import pyttsx3
 
@@ -66,7 +179,7 @@ def generate_realistic_voice(text, voice_id="ar-IQ-BasselNeural"):
             tmp_path = tmp.name
 
         engine = pyttsx3.init()
-        engine.setProperty("rate", 150)
+        engine.setProperty("rate", 140)
         engine.save_to_file(clean_text, tmp_path)
         engine.runAndWait()
 
@@ -74,17 +187,29 @@ def generate_realistic_voice(text, voice_id="ar-IQ-BasselNeural"):
             audio_data = f.read()
         os.remove(tmp_path)
         if audio_data:
-            return audio_data, "audio/wav", "صوت محلي بدون إنترنت (Offline Local)"
+            return audio_data, "audio/wav"
     except Exception:
         pass
 
-    return None, "", "وضع القراءة النصية"
+    return None, ""
+
+
+def play_voice_directly(audio_bytes: bytes, mime_type: str):
+    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+    components.html(
+        f"""
+        <audio autoplay style="display:none;">
+            <source src="data:{mime_type};base64,{b64_audio}" type="{mime_type}">
+        </audio>
+        """,
+        height=0,
+    )
 
 
 # ==============================================================================
-# 2. محرك تحويل الصوت إلى نص (Speech-to-Text)
+# 3. محرك تحويل الصوت إلى نص (Speech-to-Text)
 # ==============================================================================
-def transcribe_audio_input(audio_bytes):
+def transcribe_audio_input(audio_bytes: bytes) -> str:
     try:
         import speech_recognition as sr
         recognizer = sr.Recognizer()
@@ -96,7 +221,7 @@ def transcribe_audio_input(audio_bytes):
 
 
 # ==============================================================================
-# 3. القوائم القياسية المطابقة تماماً لتطبيق الدليل القياسي العراقي
+# 4. القوائم القياسية المطابقة تماماً لتطبيق الدليل القياسي العراقي
 # ==============================================================================
 ROBOT_ITEMS = [
     "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
@@ -149,9 +274,9 @@ GRADE_PRESETS = {
 
 
 # ==============================================================================
-# 4. محلل الأوامر الصوتية والكتابية الذكي
+# 5. محلل الأوامر الصوتية والكتابية الذكي
 # ==============================================================================
-def parse_voice_engineering_command(text, gov_names):
+def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
     parsed = {
         "symbol": "C1",
         "item": "الأعمدة الخرسانية المسلحة (RC Columns)",
@@ -231,27 +356,27 @@ def parse_voice_engineering_command(text, gov_names):
 
 
 # ==============================================================================
-# 5. محرك الحسابات المطابق 100% لمعادلات الدليل القياسي العراقي في التطبيق
+# 6. محرك الحسابات المطابق 100% لمعادلات الدليل القياسي العراقي في التطبيق
 # ==============================================================================
 def calculate_with_app_engine(
-    symbol,
-    item_choice,
-    grade_choice,
-    gov_name,
-    year,
-    month,
-    origin_choice,
-    profit_pct,
-    apply_transport,
-    count_num,
-    length_m,
-    width_m,
-    thickness_cm,
-    ai_bundle,
-    timeline_df,
-    gov_df,
-    origin_multipliers,
-):
+    symbol: str,
+    item_choice: str,
+    grade_choice: str,
+    gov_name: str,
+    year: int,
+    month: int,
+    origin_choice: str,
+    profit_pct: int,
+    apply_transport: bool,
+    count_num: int,
+    length_m: float,
+    width_m: float,
+    thickness_cm: float,
+    ai_bundle: dict,
+    timeline_df: pd.DataFrame,
+    gov_df: pd.DataFrame,
+    origin_multipliers: dict,
+) -> dict:
     sub_m = timeline_df[(timeline_df['Year'] == year) & (timeline_df['Month'] == month)]
     row_m = sub_m.iloc[0] if len(sub_m) > 0 else timeline_df.iloc[0]
 
@@ -405,7 +530,6 @@ def calculate_with_app_engine(
     total_price = direct_cost + profit_amount
     unit_price = total_price / final_qty if final_qty > 0 else 0.0
 
-    # تنبؤ محرك الذكاء الاصطناعي XGBoost مع حماية برمجية كاملة
     ic_val = ITEM_CODE_MAP.get(item_choice, 3)
     ai_unit_pred = unit_price
     if ai_bundle and "model" in ai_bundle and "features" in ai_bundle:
@@ -465,31 +589,26 @@ def calculate_with_app_engine(
     }
 
 
-def build_robot_reports(res):
-    details_md = "\n".join([f"  - {d}" for d in res["details"]])
-    written = (
-        f"### 🤖 التقرير الهندسي والتسعير الذكي — رمز العنصر `{res['symbol']}`\n"
-        f"- **الفقرة الإنشائية:** {res['item']} (`{res['grade']}`)\n"
-        f"- **الموقع والزمن:** محافظة **{res['gov']}** | التاريخ **{res['month']}/{res['year']}**\n"
-        f"- **العدد والأبعاد:** العدد `{res['count']}` | الطول `{res['length']} م` × العرض `{res['width']} م` × السمك/الارتفاع `{res['thickness_cm']} سم`\n"
-        f"- **الكمية الهندسية النهائية:** **`{res['qty']:,.2f} {res['unit']}`** (المساحة: `{res['net_area_m2']:,.2f} م²`)\n"
-        f"- **سعر الوحدة القياسي:** **`{res['unit_price']:,.0f} د.ع/{res['unit']}`** (تقدير الذكاء الاصطناعي XGBoost: `{res['ai_unit_price']:,.0f} د.ع`)\n"
-        f"- **التفاصيل والتحليل:**\n{details_md}\n"
-        f"- **الكلفة الإجمالية التقديرية:** **`{res['total_price']:,.0f} دينار عراقي`** (المواد: `{res['mat_cost']:,.0f}` | العمال: `{res['labor_cost']:,.0f}` | الإشراف: `{res['sup_cost']:,.0f}`)"
-    )
+def build_natural_spoken_speech(res: dict) -> str:
+    item_clean = res["item"].split("(")[0].strip()
+    sym_spoken = symbol_to_arabic_speech(res["symbol"])
+    year_words = number_to_arabic_speech(int(res["year"]))
+    qty_words = number_to_arabic_speech(res["qty"])
+    unit_spoken = "متر مكعب" if res["unit"] == "م³" else ("متر مربع" if res["unit"] == "م²" else "طن")
+    unit_price_words = number_to_arabic_speech(int(round(res["unit_price"])))
+    total_price_words = number_to_arabic_speech(int(round(res["total_price"])))
 
-    spoken = (
-        f"تم إكمال التحليل الهندسي والتسعير القياسي للعنصر ذي الرمز {res['symbol']} لفقرة {res['item'].split('(')[0]} "
-        f"في محافظة {res['gov']} لسنة {res['year']}. "
-        f"الكمية الكلية المحسوبة هي {res['qty']} {res['unit']}، "
-        f"وسعر الوحدة القياسي هو {int(res['unit_price'])} دينار عراقي، "
-        f"وتبلغ الكلفة الإجمالية للفقرة {int(res['total_price'])} دينار عراقي."
+    return (
+        f"أهلاً بكم. تم إكمال التحليل الهندسي والتسعير القياسي للعنصر {sym_spoken}، "
+        f"لفقرة {item_clean} في محافظة {res['gov']}، لسنة {year_words}. "
+        f"الكمية الهندسية المحسوبة هي {qty_words} {unit_spoken}. "
+        f"وسعر الوحدة القياسي يبلغ {unit_price_words} دينار عراقي. "
+        f"وبذلك تكون الكلفة الإجمالية التقديرية للفقرة {total_price_words} دينار عراقي."
     )
-    return written, spoken
 
 
 # ==============================================================================
-# 6. واجهة الروبوت الصوتي التفاعلي الشامل (متوافقة مع جميع إصدارات Streamlit)
+# 7. واجهة المهندس الصوتي الذكي (واجهة تنفيذية منظمة بدون بصمة صوتية)
 # ==============================================================================
 def render_voice_robot_interface(
     ai_bundle=None,
@@ -497,8 +616,8 @@ def render_voice_robot_interface(
     gov_df=None,
     origin_multipliers=None,
 ):
-    st.markdown("## 🤖 المهندس الصوتي الذكي (منظومة التسعير القياسي والتنبؤ 2026 - 2030)")
-    st.caption("اختر صوت الروبوت، ثم أدخل الرمز والفقرة والأبعاد يدوياً أو اكتب/تحدّث الطلب ليحسب الروبوت كل التفاصيل وينطقها فوراً.")
+    st.markdown("## 🤖 المهندس الصوتي الذكي للتسعير الهندسي والتنبؤ (2026 - 2030)")
+    st.caption("أدخل أبعاد العنصر أو تحدّث بالصوت ليقوم المهندس الذكي بالحساب الفوري ونطق النتيجة بصوت طبيعي وواضح.")
 
     if origin_multipliers is None:
         origin_multipliers = {
@@ -509,34 +628,34 @@ def render_voice_robot_interface(
 
     gov_names = gov_df["Governorate"].tolist() if gov_df is not None else ["بغداد", "المثنى", "البصرة", "النجف", "كربلاء", "أربيل"]
 
-    if "robot_messages" not in st.session_state:
-        welcome = (
-            "أهلاً بك في منظومة الذكاء الاصطناعي للتسعير الهندسي وحساب الكميات وفق الدليل القياسي العراقي. "
-            "أنا المهندس الصوتي الذكي؛ يمكنك إدخال رمز العنصر والفقرة والأبعاد والمحافظة وسنة التنبؤ وسأحسب لك كل التفاصيل وأنطقها فوراً."
-        )
-        st.session_state.robot_messages = [{"role": "assistant", "content": welcome, "spoken": welcome}]
+    if "boq_list" not in st.session_state:
+        st.session_state.boq_list = []
+    if "robot_should_speak" not in st.session_state:
+        st.session_state.robot_should_speak = False
 
+    # شريط اختيار الصوت
     v_col1, v_col2 = st.columns([2, 1])
     with v_col1:
         voice_choice = st.selectbox(
-            "🎙️ اختر صوت الروبوت:",
+            "🎙️ اختيار نبرة صوت المهندس:",
             options=[
-                "صوت عراقي رجالي واقعي (المهندس باسل)",
-                "صوت عراقي نسائي واقعي (المهندسة رنا)",
+                "صوت عراقي رجالي هادئ (المهندس باسل)",
+                "صوت عراقي نسائي هادئ (المهندسة رنا)",
             ],
             index=0,
         )
         voice_id = "ar-IQ-BasselNeural" if "باسل" in voice_choice else "ar-IQ-RanaNeural"
     with v_col2:
         st.write("")
-        auto_speak = st.checkbox("تشغيل النطق الصوتي تلقائياً 🔊", value=True)
+        auto_speak = st.checkbox("تفعيل النطق الصوتي الفوري 🔊", value=True)
 
-    tab_manual_robot, tab_voice_robot = st.tabs([
-        "📐 إدخال الرمز والفقرة والأبعاد داخل الروبوت",
-        "🎙️ التحدث بالصوت أو الكتابة الحرة للروبوت"
+    tab_direct, tab_voice = st.tabs([
+        "📐 إدخال الأبعاد والمواصفات (حساب ونطق فوري)",
+        "🎙️ التحدث بالمايكروفون أو الأمر السريع"
     ])
 
-    with tab_manual_robot:
+    # --- التبويب الأول: إدخال مباشر للأبعاد ---
+    with tab_direct:
         r_c1, r_c2, r_c3 = st.columns([1, 2, 1.2])
         with r_c1:
             el_symbol = st.text_input("رمز العنصر / الجزء:", value="C1")
@@ -566,7 +685,7 @@ def render_voice_robot_interface(
         with r_d4:
             el_thk = st.number_input("السمك / الارتفاع (سم):", min_value=0.5, max_value=5000.0, value=350.0, step=5.0)
 
-        if st.button("🚀 احسب بالذكاء الاصطناعي وانطق التقرير الهندسي"):
+        if st.button("🚀 احسب وانطق التقرير الهندسي الآن"):
             res = calculate_with_app_engine(
                 symbol=el_symbol.strip() or "C1",
                 item_choice=el_item,
@@ -587,17 +706,12 @@ def render_voice_robot_interface(
                 origin_multipliers=origin_multipliers,
             )
             st.session_state.last_robot_result = res
-            written, spoken = build_robot_reports(res)
-            user_msg = (
-                f"احسب رمز العنصر **{res['symbol']}** | الفقرة: **{res['item']}** | "
-                f"العدد `{res['count']}` بأبعاد `{res['length']}م × {res['width']}م × {res['thickness_cm']}سم` في **{res['gov']}** ({res['year']})."
-            )
-            st.session_state.robot_messages.append({"role": "user", "content": user_msg})
-            st.session_state.robot_messages.append({"role": "assistant", "content": written, "spoken": spoken})
+            st.session_state.robot_should_speak = True
 
-    with tab_voice_robot:
+    # --- التبويب الثاني: التحدث بالمايكروفون أو كتابة أمر سريع ---
+    with tab_voice:
         st.info(
-            "💡 **اكتب أو تحدّث جملة هندسية مباشرة مثل:**\n"
+            "💡 **مثال للأمر الصوتي أو الكتابي المباشر:**\n"
             "- *احسب أعمدة رمز C1 عدد 4 طول 0.4 عرض 0.5 ارتفاع 3.5 في بغداد سنة 2027 عيار C30*\n"
             "- *أسس مسلحة رمز F1 عدد 6 طول 2 عرض 2 سمك 50 في المثنى سنة 2026*"
         )
@@ -609,10 +723,10 @@ def render_voice_robot_interface(
                     a_id = hash(audio_in.getvalue())
                     if st.session_state.get("robot_last_audio") != a_id:
                         st.session_state.robot_last_audio = a_id
-                        with st.spinner("جارٍ تحليل صوتك وفهم المعطيات الهندسية..."):
+                        with st.spinner("جارٍ تحليل الصوت وفهم المعطيات الهندسية..."):
                             heard = transcribe_audio_input(audio_in.getvalue())
                         if heard:
-                            st.success(f"تم سماع: **{heard}**")
+                            st.success(f"تم فهم الطلب: **{heard}**")
                             st.session_state.robot_pending_cmd = heard
                         else:
                             st.warning("تعذر التقاط الصوت (تأكد من الاتصال بالإنترنت) أو اكتب طلبك في الخانة أدناه.")
@@ -620,15 +734,14 @@ def render_voice_robot_interface(
                 pass
 
         free_txt = st.text_input(
-            "اكتب طلبك الهندسي للروبوت هنا:",
+            "أو اكتب طلبك الهندسي هنا:",
             placeholder="مثال: احسب أعمدة رمز C1 عدد 4 طول 0.4 عرض 0.5 ارتفاع 3.5 في بغداد سنة 2027 عيار C30",
             key="robot_free_text_input"
         )
-        send_clicked = st.button("📨 إرسال الطلب إلى المهندس الصوتي")
+        send_clicked = st.button("🎙️ تنفيذ ونطق النتيجة")
         cmd = (free_txt.strip() if send_clicked and free_txt.strip() else None) or st.session_state.pop("robot_pending_cmd", None)
 
         if cmd:
-            st.session_state.robot_messages.append({"role": "user", "content": cmd})
             parsed = parse_voice_engineering_command(cmd, gov_names)
             if parsed["length"] is not None and parsed["width"] is not None and parsed["thickness_cm"] is not None:
                 res = calculate_with_app_engine(
@@ -651,65 +764,108 @@ def render_voice_robot_interface(
                     origin_multipliers=origin_multipliers,
                 )
                 st.session_state.last_robot_result = res
-                written, spoken = build_robot_reports(res)
+                st.session_state.robot_should_speak = True
             else:
-                written = (
-                    f"تم التعرف على الرمز **`{parsed['symbol']}`** وفقرة **{parsed['item']}** في محافظة **{parsed['gov']}** لسنة **{parsed['year']}**، "
-                    f"يرجى تزويدي بالأبعاد الثلاثة (الطول والعرض والارتفاع/السمك) لإكمال الحساب والتسعير."
+                st.warning(
+                    f"تم التعرف على الرمز **{parsed['symbol']}** وفقرة **{parsed['item']}** في **{parsed['gov']}** ({parsed['year']})، "
+                    f"يرجى ذكر الأبعاد الثلاثة (الطول والعرض والارتفاع/السمك) لإكمال الحساب."
                 )
-                spoken = (
-                    f"تم التعرف على الرمز {parsed['symbol']} في محافظة {parsed['gov']} لسنة {parsed['year']}. "
-                    f"يرجى تزويدي بالأبعاد الثلاثة لإكمال الحساب."
-                )
-            st.session_state.robot_messages.append({"role": "assistant", "content": written, "spoken": spoken})
 
-    if "last_robot_result" in st.session_state:
+    # ==========================================================================
+    # بطاقة التقرير الهندسي المنظمة (نتيجة واحدة واضحة + نطق صوتي فوري)
+    # ==========================================================================
+    if "last_robot_result" in st.session_state and st.session_state.last_robot_result is not None:
         lr = st.session_state.last_robot_result
-        if st.button(f"➕ إضافة نتيجة الروبوت ({lr['symbol']} - {lr['item'].split('(')[0].strip()}) إلى جدول الكميات الرسمي (BOQ)"):
-            if "boq_list" not in st.session_state:
-                st.session_state.boq_list = []
-            st.session_state.boq_list.append({
-                "ت": len(st.session_state.boq_list) + 1,
-                "الجزء الإنشائي": f"{lr['symbol']} (بواسطة الروبوت الذكي)",
-                "الفقرة": lr["item"],
-                "المواصفات والمقاومة": lr["grade"],
-                "نوع الفقرة_EN": EN_ITEM_MAP.get(lr["item"], "Engineering Item"),
-                "المحافظة والتاريخ": f"{lr['gov']} ({lr['month']}/{lr['year']})",
-                "العدد": lr["count"],
-                "الأبعاد": f"{lr['length']}m x {lr['width']}m x {lr['thickness_cm']}cm",
-                "المساحة (م²)": lr["net_area_m2"],
-                "الوحدة": lr["unit"],
-                "الكمية": lr["qty"],
-                "سعر الوحدة (د.ع)": lr["unit_price"],
-                "كلفة المواد (د.ع)": lr["mat_cost"],
-                "كلفة العمال (د.ع)": lr["labor_cost"],
-                "كلفة الإشراف والإدارة (د.ع)": lr["sup_cost"],
-                "المبلغ الإجمالي (دينار)": lr["total_price"],
-                "تفاصيل المواد والسيارات": " | ".join([re.sub(r'\*+', '', x) for x in lr["details"]]),
-            })
-            st.success(f"✅ تمت إضافة ({lr['symbol']}) إلى جدول الكميات الرسمي! يمكنك العودة إلى (الإدخال اليدوي الاعتيادي) في الأعلى لتصدير التقرير بصيغة PDF أو Excel أو AutoCAD.")
+        st.divider()
+        st.markdown(f"### 📋 التقرير الهندسي والتسعير القياسي — عنصر `{lr['symbol']}`")
 
-    st.divider()
-    for idx, msg in enumerate(st.session_state.robot_messages):
-        if msg["role"] == "user":
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("الكمية الهندسية", f"{lr['qty']:,.2f} {lr['unit']}", f"المساحة: {lr['net_area_m2']:,.2f} م²")
+        k2.metric(f"سعر الوحدة ({lr['unit']})", f"{lr['unit_price']:,.0f} د.ع")
+        k3.metric("تقدير الذكاء الاصطناعي", f"{lr['ai_unit_price']:,.0f} د.ع")
+        k4.metric("الكلفة الإجمالية للفقرة", f"{lr['total_price']:,.0f} د.ع")
+
+        info_c1, info_c2 = st.columns(2)
+        with info_c1:
             st.markdown(
-                f'<div style="background-color:#EFF6FF; border-right:4px solid #1D4ED8; padding:10px 14px; border-radius:8px; margin-bottom:8px;">'
-                f'<strong>👷 المهندس:</strong> {msg["content"]}</div>',
-                unsafe_allow_html=True
+                f"- **الفقرة الإنشائية:** {lr['item']} (`{lr['grade']}`)\n"
+                f"- **المحافظة والتاريخ:** {lr['gov']} ({lr['month']}/{lr['year']})\n"
+                f"- **العدد والأبعاد:** العدد `{lr['count']}` | `{lr['length']} م × {lr['width']} م × {lr['thickness_cm']} سم`"
             )
-        else:
+        with info_c2:
+            for d in lr["details"]:
+                st.markdown(f"- {d}")
             st.markdown(
-                '<div style="background-color:#F8FAFC; border-right:4px solid #0EA5E9; padding:12px 16px; border-radius:8px; margin-bottom:6px;">'
-                '<strong>🤖 المهندس الصوتي الذكي:</strong></div>',
-                unsafe_allow_html=True
+                f"- **توزيع الكلف:** المواد `{lr['mat_cost']:,.0f}` | العمال `{lr['labor_cost']:,.0f}` | الإشراف `{lr['sup_cost']:,.0f}` د.ع"
             )
-            st.markdown(msg["content"])
-            if idx == len(st.session_state.robot_messages) - 1 and auto_speak:
-                spoken_text = msg.get("spoken", msg["content"])
-                audio_bytes, mime_type, engine_label = generate_realistic_voice(spoken_text, voice_id=voice_id)
-                if audio_bytes:
-                    try:
-                        st.audio(audio_bytes, format=mime_type, autoplay=True)
-                    except Exception:
-                        st.audio(audio_bytes, format=mime_type)
-                    st.caption(f"🔊 وضع الصوت النشط: {engine_label}")
+
+        # أزرار التحكم بالنتيجة الحالية
+        act1, act2, act3 = st.columns(3)
+        with act1:
+            if st.button("➕ إضافة إلى جدول الكميات (BOQ)"):
+                st.session_state.boq_list.append({
+                    "ت": len(st.session_state.boq_list) + 1,
+                    "الجزء الإنشائي": f"{lr['symbol']} (المهندس الذكي)",
+                    "الفقرة": lr["item"],
+                    "المواصفات والمقاومة": lr["grade"],
+                    "نوع الفقرة_EN": EN_ITEM_MAP.get(lr["item"], "Engineering Item"),
+                    "المحافظة والتاريخ": f"{lr['gov']} ({lr['month']}/{lr['year']})",
+                    "العدد": lr["count"],
+                    "الأبعاد": f"{lr['length']}m x {lr['width']}m x {lr['thickness_cm']}cm",
+                    "المساحة (م²)": lr["net_area_m2"],
+                    "الوحدة": lr["unit"],
+                    "الكمية": lr["qty"],
+                    "سعر الوحدة (د.ع)": lr["unit_price"],
+                    "كلفة المواد (د.ع)": lr["mat_cost"],
+                    "كلفة العمال (د.ع)": lr["labor_cost"],
+                    "كلفة الإشراف والإدارة (د.ع)": lr["sup_cost"],
+                    "المبلغ الإجمالي (دينار)": lr["total_price"],
+                    "تفاصيل المواد والسيارات": " | ".join([re.sub(r'\*+', '', x) for x in lr["details"]]),
+                })
+                st.success(f"✅ تمت إضافة العنصر ({lr['symbol']}) إلى جدول الكميات الرسمي!")
+        with act2:
+            if st.button("🔊 إعادة سماع التقرير الصوتي"):
+                st.session_state.robot_should_speak = True
+        with act3:
+            if st.button("🗑️ مسح النتيجة الحالية"):
+                st.session_state.last_robot_result = None
+                st.session_state.robot_should_speak = False
+                st.rerun()
+
+        # تشغيل الصوت مباشرة في الخلفية بدون إظهار شريط بصمة صوتية
+        if st.session_state.robot_should_speak and auto_speak:
+            spoken_script = build_natural_spoken_speech(lr)
+            audio_bytes, mime_type = generate_realistic_voice(spoken_script, voice_id=voice_id)
+            if audio_bytes:
+                play_voice_directly(audio_bytes, mime_type)
+            st.session_state.robot_should_speak = False
+
+    # ==========================================================================
+    # قسم إدارة جدول الكميات وحذف أي فقرة مباشرة من نفس الشاشة
+    # ==========================================================================
+    if len(st.session_state.boq_list) > 0:
+        st.divider()
+        st.markdown("### 📑 إدارة الفقرات المضافة إلى جدول الكميات (BOQ)")
+        boq_preview = pd.DataFrame(st.session_state.boq_list)[
+            ["ت", "الجزء الإنشائي", "الفقرة", "الكمية", "الوحدة", "سعر الوحدة (د.ع)", "المبلغ الإجمالي (دينار)"]
+        ]
+        st.dataframe(boq_preview, use_container_width=True, hide_index=True)
+
+        del_c1, del_c2, del_c3 = st.columns([2.2, 1, 1])
+        with del_c1:
+            item_options = [
+                f"{row['ت']} - {row['الجزء الإنشائي']} | {row['الفقرة'].split('(')[0].strip()}"
+                for row in st.session_state.boq_list
+            ]
+            selected_to_del = st.selectbox("اختر الفقرة المراد حذفها:", options=item_options, label_visibility="collapsed")
+        with del_c2:
+            if st.button("🗑️ حذف الفقرة المختارة"):
+                del_idx = item_options.index(selected_to_del)
+                st.session_state.boq_list.pop(del_idx)
+                for idx, item_row in enumerate(st.session_state.boq_list, start=1):
+                    item_row["ت"] = idx
+                st.rerun()
+        with del_c3:
+            if st.button("🧹 مسح الجدول بالكامل"):
+                st.session_state.boq_list = []
+                st.rerun()
