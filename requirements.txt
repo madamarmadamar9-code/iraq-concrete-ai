@@ -11,3 +11,6 @@ ezdxf
 pillow
 arabic-reshaper
 python-bidi
+edge-tts
+SpeechRecognition
+pyttsx3
