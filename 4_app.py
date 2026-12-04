@@ -150,11 +150,15 @@ def load_ai_and_data():
             if (
                 isinstance(bundle, dict)
                 and "model" in bundle
+                and "features" in bundle
                 and "Engineer_Wage" in bundle.get("features", [])
                 and "Cement_Res_Ton" in forecast_df.columns
                 and "Governorate" in gov_df.columns
                 and "Semi_Skilled" in gov_df.columns
             ):
+                # اختبار التنبؤ للتأكد من توافق إصدار مكتبة XGBoost
+                test_df = pd.DataFrame([{f: 1.0 for f in bundle["features"]}])
+                _ = float(bundle["model"].predict(test_df)[0])
                 return bundle, forecast_df, gov_df
         except Exception:
             pass
@@ -257,7 +261,7 @@ def load_ai_and_data():
         recs.append(pd.DataFrame({
             'Item_Code': ic, 'Cement_Ord_Ton': co, 'Cement_Res_Ton': cr, 'Sand_Price_m3': sa,
             'Gravel_Price_m3': gr, 'Brick_Price_1000': br, 'Rebar_Price_Ton': rb, 'Asphalt_Price_Ton': ap,
-            'Gypsum_Price_Ton': gy, 'Ceramic_Price_m2': ce, 'Paint_Price_Liter': pa, 'Wood_m3': wo,
+            'Gypsum_Price_Ton': gy, 'Ceramic_Price_m2': ce, 'Paint_Price_Liter': pa, 'Wood_Price_m3': wo,
             'Skilled_Worker_Wage': ws, 'Semi_Skilled_Wage': wm, 'Unskilled_Worker_Wage': wu,
             'Engineer_Wage': we, 'Admin_Wage': wa, 'Guard_Wage': wg,
             'Profit_Margin': pm, 'Final_Unit_Price_IQD': dc * (1 + pm)
@@ -553,21 +557,20 @@ st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_mo
 st.divider()
 
 # ==========================================
-# اختيار طريقة العمل في أعلى الواجهة (الإدخال اليدوي الاعتيادي أو الروبوت الصوتي الذكي)
+# اختيار طريقة العمل في أعلى الواجهة
 # ==========================================
-st.markdown("### 🎛️ اختر طريقة العمل:")
 work_mode = st.radio(
     "طريقة العمل:",
     options=[
-        "✍️ الإدخال اليدوي الاعتيادي (إكمال العمل بالواجهة الأصلية)",
-        "🤖 المهندس الصوتي الذكي (الروبوت الناطق التفاعلي)"
+        "الإدخال اليدوي الاعتيادي",
+        "المهندس الصوتي الذكي"
     ],
     horizontal=True,
     label_visibility="collapsed"
 )
 st.divider()
 
-if work_mode == "🤖 المهندس الصوتي الذكي (الروبوت الناطق التفاعلي)":
+if work_mode == "المهندس الصوتي الذكي":
     render_voice_robot_interface(
         ai_bundle=ai_bundle,
         timeline_df=timeline_df,
@@ -935,7 +938,6 @@ else:
         net_area_m2 = max(0.1, gross_area_m2 - openings_area)
         vol_m3 = net_area_m2 * (thickness_cm / 100.0)
 
-        # بطاقات الأسعار والكميات القياسية (تظهر بطاقة كمية حديد التسليح مع سعره الرسمي د/طن و د/كغم عند اختيار أي فقرة مسلحة أو حديد)
         has_rebar_item = ("المسلحة" in item_choice) or ("حديد" in item_choice)
         if has_rebar_item:
             if "حديد" in item_choice:
@@ -998,7 +1000,6 @@ else:
             fw_d_eff = max(1, math.ceil(fw_days / num_crews)) if fw_days > 0 else 0
             pour_d_eff = max(1, math.ceil(pour_days / num_crews))
 
-            # العامل الماهر (نجار قالب + خلفة صب)
             sk_std = (fw_d_eff * 1 * num_crews) + (pour_d_eff * 1 * num_crews)
             sk_adj = crew_days * extra_skilled
             sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else max(0, sk_std + sk_adj)
@@ -1014,7 +1015,6 @@ else:
                 sk_label = f"عامل ماهر ({' + '.join(sk_parts)})"
             labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
 
-            # العامل شبه الماهر (مشغّل هزاز/مضخة)
             semi_std = pour_d_eff * 1 * num_crews
             semi_tot = int(custom_semi_days) if custom_semi_days > 0 else semi_std
             if custom_semi_days > 0:
@@ -1023,7 +1023,6 @@ else:
                 semi_label = f"عامل شبه ماهر (مشغّل هزاز/مضخة: {1 * num_crews} × {pour_d_eff} يوم)"
             labor_rows_detailed.append((semi_label, semi_tot, w_semi))
 
-            # العامل غير الماهر (قالب + صب)
             un_std = (fw_d_eff * fw_unskilled_per_crew * num_crews) + (pour_d_eff * 5 * num_crews)
             un_adj = crew_days * extra_unskilled
             un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else max(0, un_std + un_adj)
@@ -1306,7 +1305,6 @@ else:
 
         labor_cost = sum(days * rate for _, days, rate in labor_rows_detailed)
 
-        # أيام الكادر الإشرافي والإداري والحراس (تتغير وحدها بشكل مستقل عند إدخال رقم، أو تتبع الكادر تلقائياً عند 0)
         sup_days = int(custom_sup_days) if custom_sup_days > 0 else crew_days
         total_guards_per_day = max(0, 1 + extra_guards)
         supervision_cost = sup_days * (w_engineer + w_admin + (total_guards_per_day * w_guard))
@@ -1338,16 +1336,19 @@ else:
             'Guard_Wage': w_guard,
             'Profit_Margin': profit_pct / 100.0
         }])
-        ai_unit_pred = float(ai_model.predict(ai_input_df[ai_features])[0])
-        if is_concrete_item and ic_val in (1, 2, 3):
-            base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
-            bc, bs, bg = base_mix_map[ic_val]
-            diff_mat_unit = (
-                ((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res
-                + (s_m3_net - bs) * 1.08 * p_sand
-                + (g_m3_net - bg) * 1.08 * p_gravel
-            )
-            ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
+        try:
+            ai_unit_pred = float(ai_model.predict(ai_input_df[ai_features])[0])
+            if is_concrete_item and ic_val in (1, 2, 3):
+                base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
+                bc, bs, bg = base_mix_map[ic_val]
+                diff_mat_unit = (
+                    ((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res
+                    + (s_m3_net - bs) * 1.08 * p_sand
+                    + (g_m3_net - bg) * 1.08 * p_gravel
+                )
+                ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
+        except Exception:
+            ai_unit_pred = unit_price_final
 
         st.markdown("---")
         r1, r2, r3 = st.columns(3)
