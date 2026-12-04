@@ -687,18 +687,26 @@ with col1:
 
     apply_regional_transport = st.checkbox("تطبيق معامل النقل الإقليمي للمحافظة على أسعار المواد", value=False, help="اتركه غير مفعّل لمطابقة أسعار نشرة وزارة التخطيط حرفياً دون أي تعديل.")
 
-    # شريحة التحكم المستقل بأيام الكادر الإشرافي والحراس وتعديل كادر العمل التنفيذي
-    with st.expander("👷 أيام الكادر الإشرافي والحراس وتعديل كادر العمل (افتراضي: الدليل القياسي — افتح للتعديل)", expanded=False):
-        st.caption("أيام الكادر الإشرافي والحراس تتغير بشكل مستقل وحدها، بينما يبقى الكادر التنفيذي (الخلفة والعمال) محسوباً على الفقرة:")
+    # شريحة التحكم المستقل بأيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل
+    with st.expander("👷 أيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل (افتراضي: الدليل القياسي — افتح للتعديل)", expanded=False):
+        st.caption("اترك القيمة (0) للحساب التلقائي القياسي، أو اكتب عدد الأيام مباشرة لأي فئة تريد تغيير أيامها:")
         c_sup1, c_sup2 = st.columns(2)
         with c_sup1:
             custom_sup_days = st.number_input(
                 "أيام الكادر الإشرافي والإداري والحراس (0 = تلقائي قياسي)",
                 min_value=0, max_value=3650, value=0, step=1,
-                help="يغيّر أيام المهندس المشرف والإداري والحراس فقط بشكل مستقل، بينما يبقى الكادر التنفيذي (الخلفة والعمال) على أيام الفقرة."
+                help="يغيّر أيام المهندس المشرف والإداري والحراس فقط بشكل مستقل."
             )
         with c_sup2:
             extra_guards = st.number_input("تعديل الحراس يومياً (-1 للإلغاء / + للزيادة)", min_value=-1, max_value=10, value=0, step=1, help="الافتراضي 1 حارس يومياً حسب جدول المحافظة.")
+
+        c_exd1, c_exd2, c_exd3 = st.columns(3)
+        with c_exd1:
+            custom_skilled_days = st.number_input("أيام العامل الماهر / الخلفة (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل الماهر مباشرة.")
+        with c_exd2:
+            custom_semi_days = st.number_input("أيام العامل شبه الماهر (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل شبه الماهر مباشرة.")
+        with c_exd3:
+            custom_unskilled_days = st.number_input("أيام العامل غير الماهر (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل غير الماهر مباشرة.")
 
         c_cw1, c_cw2, c_cw3 = st.columns(3)
         with c_cw1:
@@ -935,7 +943,7 @@ with col2:
     base_crew_days = 1
     materials_breakdown = []
     trucks_info = []
-    labor_days_info = {}
+    labor_rows_detailed = []
     selected_brick_1000 = p_brick_ord
     is_concrete_item = False
 
@@ -962,11 +970,50 @@ with col2:
 
         mat_cost = (tot_cement_ton * p_cement_res) + (tot_sand_m3 * p_sand) + (tot_gravel_m3 * p_gravel) + (tot_wood_m3 * p_wood) + equip_total_cost
 
-        labor_days_info = {
-            "عامل ماهر (نجار قالب + خلفة صب)": (fw_days * 1) + (pour_days * 1),
-            "عامل شبه ماهر (مشغّل هزاز/مضخة)": pour_days * 1,
-            "عامل غير ماهر (قالب + صب)": (fw_days * fw_unskilled_per_crew) + (pour_days * 5),
-        }
+        crew_days = max(1, math.ceil(base_crew_days / num_crews))
+        fw_d_eff = max(1, math.ceil(fw_days / num_crews)) if fw_days > 0 else 0
+        pour_d_eff = max(1, math.ceil(pour_days / num_crews))
+
+        # العامل الماهر (نجار قالب + خلفة صب)
+        sk_std = (fw_d_eff * 1 * num_crews) + (pour_d_eff * 1 * num_crews)
+        sk_adj = crew_days * extra_skilled
+        sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else max(0, sk_std + sk_adj)
+        if custom_skilled_days > 0:
+            sk_label = "عامل ماهر (نجار قالب + خلفة صب — تحديد يدوي للأيام)"
+        else:
+            sk_parts = []
+            if fw_d_eff > 0:
+                sk_parts.append(f"نجار قالب: {1 * num_crews} × {fw_d_eff} يوم")
+            sk_parts.append(f"خلفة صب: {1 * num_crews} × {pour_d_eff} يوم")
+            if extra_skilled != 0:
+                sk_parts.append(f"تعديل: {extra_skilled:+d} × {crew_days} يوم")
+            sk_label = f"عامل ماهر ({' + '.join(sk_parts)})"
+        labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
+
+        # العامل شبه الماهر (مشغّل هزاز/مضخة)
+        semi_std = pour_d_eff * 1 * num_crews
+        semi_tot = int(custom_semi_days) if custom_semi_days > 0 else semi_std
+        if custom_semi_days > 0:
+            semi_label = "عامل شبه ماهر (مشغّل هزاز/مضخة — تحديد يدوي للأيام)"
+        else:
+            semi_label = f"عامل شبه ماهر (مشغّل هزاز/مضخة: {1 * num_crews} × {pour_d_eff} يوم)"
+        labor_rows_detailed.append((semi_label, semi_tot, w_semi))
+
+        # العامل غير الماهر (قالب + صب)
+        un_std = (fw_d_eff * fw_unskilled_per_crew * num_crews) + (pour_d_eff * 5 * num_crews)
+        un_adj = crew_days * extra_unskilled
+        un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else max(0, un_std + un_adj)
+        if custom_unskilled_days > 0:
+            un_label = "عامل غير ماهر (قالب + صب — تحديد يدوي للأيام)"
+        else:
+            un_parts = []
+            if fw_d_eff > 0:
+                un_parts.append(f"قالب: {fw_unskilled_per_crew * num_crews} عمال × {fw_d_eff} يوم")
+            un_parts.append(f"صب: {5 * num_crews} عمال × {pour_d_eff} يوم")
+            if extra_unskilled != 0:
+                un_parts.append(f"تعديل: {extra_unskilled:+d} × {crew_days} يوم")
+            un_label = f"عامل غير ماهر ({' + '.join(un_parts)})"
+        labor_rows_detailed.append((un_label, un_tot, w_unskilled))
 
         materials_breakdown = [
             f"المقاومة ونسبة الخلط المعتمدة: **{spec_summary_ar}**",
@@ -986,249 +1033,254 @@ with col2:
             f"قلاب حصى (سعة 16 م³): **{math.ceil(tot_gravel_m3 / 16.0)} سيارة**"
         ]
 
-    elif "الطابوق" in item_choice:
-        floor_mult = 1.02 if "أول إلى ثالث" in masonry_floor_lvl else (1.05 if "رابع" in masonry_floor_lvl else 1.00)
+    else:
+        skilled_role_txt = "بنّاء"
+        skilled_per_crew = 1
+        unskilled_per_crew = 3
 
-        if thickness_cm >= 20:
-            unit_label = "م³"
-            final_qty = vol_m3
-            if "طابوق" in brick_type:
-                bricks_per_unit = 441.0
-                cement_per_unit_ton = 0.0945
-                sand_per_unit_m3 = 0.248
-                prod_rate = 3.5 / floor_mult
-                unskilled_per_crew = 5
-            elif "ثرمستون" in brick_type:
-                bricks_per_unit = 41.67
-                cement_per_unit_ton = 0.045
-                sand_per_unit_m3 = 0.120
-                prod_rate = 4.5 / floor_mult
-                unskilled_per_crew = 3
+        if "الطابوق" in item_choice:
+            floor_mult = 1.02 if "أول إلى ثالث" in masonry_floor_lvl else (1.05 if "رابع" in masonry_floor_lvl else 1.00)
+
+            if thickness_cm >= 20:
+                unit_label = "م³"
+                final_qty = vol_m3
+                if "طابوق" in brick_type:
+                    bricks_per_unit = 441.0
+                    cement_per_unit_ton = 0.0945
+                    sand_per_unit_m3 = 0.248
+                    prod_rate = 3.5 / floor_mult
+                    unskilled_per_crew = 5
+                elif "ثرمستون" in brick_type:
+                    bricks_per_unit = 41.67
+                    cement_per_unit_ton = 0.045
+                    sand_per_unit_m3 = 0.120
+                    prod_rate = 4.5 / floor_mult
+                    unskilled_per_crew = 3
+                else:
+                    bricks_per_unit = 62.5
+                    cement_per_unit_ton = 0.065
+                    sand_per_unit_m3 = 0.180
+                    prod_rate = 4.5 / floor_mult
+                    unskilled_per_crew = 4
             else:
-                bricks_per_unit = 62.5
-                cement_per_unit_ton = 0.065
-                sand_per_unit_m3 = 0.180
-                prod_rate = 4.5 / floor_mult
-                unskilled_per_crew = 4
-        else:
+                unit_label = "م²"
+                final_qty = net_area_m2
+                if "طابوق" in brick_type:
+                    bricks_per_unit = 55.0
+                    cement_per_unit_ton = 0.012
+                    sand_per_unit_m3 = 0.0315
+                    prod_rate = 15.0 / floor_mult
+                    unskilled_per_crew = 3
+                elif "ثرمستون" in brick_type:
+                    bricks_per_unit = 8.33
+                    cement_per_unit_ton = 0.008
+                    sand_per_unit_m3 = 0.020
+                    prod_rate = 18.0 / floor_mult
+                    unskilled_per_crew = 2
+                else:
+                    bricks_per_unit = 12.5
+                    cement_per_unit_ton = 0.010
+                    sand_per_unit_m3 = 0.028
+                    prod_rate = 16.0 / floor_mult
+                    unskilled_per_crew = 2
+
+            waste_mult = 1.0 + (brick_waste_pct / 100.0)
+            tot_bricks = math.ceil(final_qty * bricks_per_unit * waste_mult)
+            tot_cement_ton = (final_qty * cement_per_unit_ton) * 1.05
+            tot_sand_m3 = (final_qty * sand_per_unit_m3) * 1.08
+
+            base_crew_days = max(1, math.ceil(final_qty / prod_rate))
+            scaff_water_cost = base_crew_days * 15000.0
+
+            if "عادي" in brick_type:
+                selected_brick_1000 = p_brick_ord
+                truck_cap = 4000
+            elif "جمهوري" in brick_type:
+                selected_brick_1000 = p_brick_rep
+                truck_cap = 4000
+            elif "ثرمستون" in brick_type:
+                selected_brick_1000 = p_thermo
+                truck_cap = 1500
+            else:
+                selected_brick_1000 = p_block
+                truck_cap = 1200
+
+            b_unit_price = selected_brick_1000 / 1000.0
+            mat_cost = (tot_bricks * b_unit_price) + (tot_cement_ton * p_cement_ord) + (tot_sand_m3 * p_sand) + scaff_water_cost
+            skilled_role_txt = "بنّاء"
+            skilled_per_crew = 1
+
+            num_brick_trucks = math.ceil(tot_bricks / truck_cap)
+            materials_breakdown = [
+                f"عدد الطابوق/البلوك (مع هدر {brick_waste_pct}%): **{tot_bricks:,} قطعة**",
+                f"السمنت العادي (مع هدر 5%): **{tot_cement_ton:.3f} طن**",
+                f"الرمل الأسود (مع هدر 8%): **{tot_sand_m3:.3f} م³**",
+                f"السقالات والماء ({base_crew_days} يوم): **{scaff_water_cost:,.0f} د.ع**"
+            ]
+            trucks_info = [
+                f"سيارة نقل طابوق (سعة {truck_cap:,}): **{num_brick_trucks} سيارة**",
+                f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**"
+            ]
+
+        elif "حديد" in item_choice:
+            unit_label = "طن"
+            kg_per_m = (rebar_dia ** 2) / 162.0
+            total_linear_m = count_num * length_m
+            net_ton = (total_linear_m * kg_per_m) / 1000.0
+            tot_ton_with_waste = net_ton * 1.05
+            final_qty = round(tot_ton_with_waste, 3)
+            total_bars_needed = math.ceil((total_linear_m * 1.05) / rebar_bar_len)
+            binding_wire_kg = tot_ton_with_waste * 11.0
+            binding_wire_cost = binding_wire_kg * 2000.0
+
+            mat_cost = (tot_ton_with_waste * p_rebar) + binding_wire_cost
+            base_crew_days = max(1, math.ceil(tot_ton_with_waste / 0.5))
+            skilled_role_txt = "حداد"
+            skilled_per_crew = 1
+            unskilled_per_crew = 4
+
+            materials_breakdown = [
+                f"الوزن الكلي للحديد (مع هدر 5%): **{tot_ton_with_waste:.3f} طن** (سعر النشرة: **{p_rebar:,.0f} د/طن** | **{p_rebar/1000:,.0f} د/كغم**)",
+                f"عدد الأشياش (قطر {rebar_dia} ملم × {rebar_bar_len} م): **{total_bars_needed} شيش**",
+                f"سيم التربيط القياسي ({binding_wire_kg:.1f} كغم): **{binding_wire_cost:,.0f} د.ع**"
+            ]
+            trucks_info = [f"تريلة نقل حديد (سعة 25 طن): **{math.ceil(tot_ton_with_waste / 25.0)} سيارة**"]
+
+        elif "الطرق" in item_choice:
             unit_label = "م²"
             final_qty = net_area_m2
-            if "طابوق" in brick_type:
-                bricks_per_unit = 55.0
-                cement_per_unit_ton = 0.012
-                sand_per_unit_m3 = 0.0315
-                prod_rate = 15.0 / floor_mult
-                unskilled_per_crew = 3
-            elif "ثرمستون" in brick_type:
-                bricks_per_unit = 8.33
-                cement_per_unit_ton = 0.008
-                sand_per_unit_m3 = 0.020
-                prod_rate = 18.0 / floor_mult
-                unskilled_per_crew = 2
-            else:
-                bricks_per_unit = 12.5
-                cement_per_unit_ton = 0.010
-                sand_per_unit_m3 = 0.028
-                prod_rate = 16.0 / floor_mult
-                unskilled_per_crew = 2
+            asphalt_ton = vol_m3 * 2.35 * 1.03
+            base_crew_days = max(1, math.ceil(final_qty / 200.0))
+            paver_roller_cost = base_crew_days * 180000.0
+            mat_cost = (asphalt_ton * p_asphalt) + paver_roller_cost
+            skilled_role_txt = "مشغّل فارشة/حادلة"
+            skilled_per_crew = 2
+            unskilled_per_crew = 4
 
-        waste_mult = 1.0 + (brick_waste_pct / 100.0)
-        tot_bricks = math.ceil(final_qty * bricks_per_unit * waste_mult)
-        tot_cement_ton = (final_qty * cement_per_unit_ton) * 1.05
-        tot_sand_m3 = (final_qty * sand_per_unit_m3) * 1.08
-
-        base_crew_days = max(1, math.ceil(final_qty / prod_rate))
-        scaff_water_cost = base_crew_days * 15000.0
-
-        if "عادي" in brick_type:
-            selected_brick_1000 = p_brick_ord
-            truck_cap = 4000
-        elif "جمهوري" in brick_type:
-            selected_brick_1000 = p_brick_rep
-            truck_cap = 4000
-        elif "ثرمستون" in brick_type:
-            selected_brick_1000 = p_thermo
-            truck_cap = 1500
-        else:
-            selected_brick_1000 = p_block
-            truck_cap = 1200
-
-        b_unit_price = selected_brick_1000 / 1000.0
-        mat_cost = (tot_bricks * b_unit_price) + (tot_cement_ton * p_cement_ord) + (tot_sand_m3 * p_sand) + scaff_water_cost
-
-        labor_days_info = {
-            "عامل ماهر (بنّاء)": base_crew_days * 1,
-            "عامل غير ماهر": base_crew_days * unskilled_per_crew,
-        }
-
-        num_brick_trucks = math.ceil(tot_bricks / truck_cap)
-        materials_breakdown = [
-            f"عدد الطابوق/البلوك (مع هدر {brick_waste_pct}%): **{tot_bricks:,} قطعة**",
-            f"السمنت العادي (مع هدر 5%): **{tot_cement_ton:.3f} طن**",
-            f"الرمل الأسود (مع هدر 8%): **{tot_sand_m3:.3f} م³**",
-            f"السقالات والماء ({base_crew_days} يوم): **{scaff_water_cost:,.0f} د.ع**"
-        ]
-        trucks_info = [
-            f"سيارة نقل طابوق (سعة {truck_cap:,}): **{num_brick_trucks} سيارة**",
-            f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**"
-        ]
-
-    elif "حديد" in item_choice:
-        unit_label = "طن"
-        kg_per_m = (rebar_dia ** 2) / 162.0
-        total_linear_m = count_num * length_m
-        net_ton = (total_linear_m * kg_per_m) / 1000.0
-        tot_ton_with_waste = net_ton * 1.05
-        final_qty = round(tot_ton_with_waste, 3)
-        total_bars_needed = math.ceil((total_linear_m * 1.05) / rebar_bar_len)
-        binding_wire_kg = tot_ton_with_waste * 11.0
-        binding_wire_cost = binding_wire_kg * 2000.0
-
-        mat_cost = (tot_ton_with_waste * p_rebar) + binding_wire_cost
-        base_crew_days = max(1, math.ceil(tot_ton_with_waste / 0.5))
-        labor_days_info = {
-            "عامل ماهر (حداد)": base_crew_days * 1,
-            "عامل غير ماهر": base_crew_days * 4,
-        }
-
-        materials_breakdown = [
-            f"الوزن الكلي للحديد (مع هدر 5%): **{tot_ton_with_waste:.3f} طن** (سعر النشرة: **{p_rebar:,.0f} د/طن** | **{p_rebar/1000:,.0f} د/كغم**)",
-            f"عدد الأشياش (قطر {rebar_dia} ملم × {rebar_bar_len} م): **{total_bars_needed} شيش**",
-            f"سيم التربيط القياسي ({binding_wire_kg:.1f} كغم): **{binding_wire_cost:,.0f} د.ع**"
-        ]
-        trucks_info = [f"تريلة نقل حديد (سعة 25 طن): **{math.ceil(tot_ton_with_waste / 25.0)} سيارة**"]
-
-    elif "الطرق" in item_choice:
-        unit_label = "م²"
-        final_qty = net_area_m2
-        asphalt_ton = vol_m3 * 2.35 * 1.03
-        base_crew_days = max(1, math.ceil(final_qty / 200.0))
-        paver_roller_cost = base_crew_days * 180000.0
-        mat_cost = (asphalt_ton * p_asphalt) + paver_roller_cost
-        labor_days_info = {
-            "عامل ماهر (مشغّل فارشة/حادلة)": base_crew_days * 2,
-            "عامل غير ماهر": base_crew_days * 4,
-        }
-
-        materials_breakdown = [
-            f"الكونكريت الأسفلتي (كثافة 2.35 طن/م³ + هدر 3%): **{asphalt_ton:.2f} طن** ({vol_m3:.2f} م³)",
-            f"آليات الفرش والحدل والرابط القيري ({base_crew_days} يوم): **{paver_roller_cost:,.0f} د.ع**"
-        ]
-        trucks_info = [f"قلاب أسفلت (سعة 20 طن): **{math.ceil(asphalt_ton / 20.0)} سيارة**"]
-
-    elif "الإنهاء" in item_choice:
-        unit_label = "م²"
-        final_qty = net_area_m2
-        if "اللبخ" in finishing_subtype:
-            cem_ton = final_qty * 0.009 * 1.05
-            sand_m3 = final_qty * 0.025 * 1.08
-            base_crew_days = max(1, math.ceil(final_qty / 20.0))
-            scaff_cost = base_crew_days * 12000.0
-            mat_cost = (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + scaff_cost
-            labor_days_info = {"عامل ماهر (خلفة لبّاخ)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 2}
             materials_breakdown = [
-                f"السمنت العادي للبخ (مع هدر 5%): **{cem_ton:.2f} طن**",
-                f"الرمل الأسود المنخول (مع هدر 8%): **{sand_m3:.2f} م³**",
-                f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                f"الكونكريت الأسفلتي (كثافة 2.35 طن/م³ + هدر 3%): **{asphalt_ton:.2f} طن** ({vol_m3:.2f} م³)",
+                f"آليات الفرش والحدل والرابط القيري ({base_crew_days} يوم): **{paver_roller_cost:,.0f} د.ع**"
+            ]
+            trucks_info = [f"قلاب أسفلت (سعة 20 طن): **{math.ceil(asphalt_ton / 20.0)} سيارة**"]
+
+        elif "الإنهاء" in item_choice:
+            unit_label = "م²"
+            final_qty = net_area_m2
+            if "اللبخ" in finishing_subtype:
+                cem_ton = final_qty * 0.009 * 1.05
+                sand_m3 = final_qty * 0.025 * 1.08
+                base_crew_days = max(1, math.ceil(final_qty / 20.0))
+                scaff_cost = base_crew_days * 12000.0
+                mat_cost = (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + scaff_cost
+                skilled_role_txt = "خلفة لبّاخ"
+                skilled_per_crew = 1
+                unskilled_per_crew = 2
+                materials_breakdown = [
+                    f"السمنت العادي للبخ (مع هدر 5%): **{cem_ton:.2f} طن**",
+                    f"الرمل الأسود المنخول (مع هدر 8%): **{sand_m3:.2f} م³**",
+                    f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                ]
+                trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
+            elif "البياض" in finishing_subtype:
+                gypsum_ton = (final_qty * 0.025) * 1.08
+                base_crew_days = max(1, math.ceil(final_qty / 18.0))
+                scaff_cost = base_crew_days * 12000.0
+                mat_cost = (gypsum_ton * p_gypsum) + scaff_cost
+                skilled_role_txt = "خلفة بيّاض"
+                skilled_per_crew = 1
+                unskilled_per_crew = 2
+                materials_breakdown = [
+                    f"الجص والبورك للبياض (سمك 2 سم + هدر 8%): **{gypsum_ton:.2f} طن**",
+                    f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                ]
+                trucks_info = ["نقل جص وبورك (سيارة حمل متوسطة): **1 سيارة**"]
+            else:
+                paint_liters = math.ceil((final_qty * paint_coats * 0.13) * 1.05)
+                base_crew_days = max(1, math.ceil(final_qty / 40.0))
+                scaff_cost = base_crew_days * 10000.0
+                mat_cost = (paint_liters * p_paint) + scaff_cost
+                skilled_role_txt = "خلفة صبّاغ"
+                skilled_per_crew = 1
+                unskilled_per_crew = 1
+                materials_breakdown = [
+                    f"الأصباغ ({paint_coats} وجه + هدر 5%): **{paint_liters} لتر**",
+                    f"المعجون والسنفرة والسقالات ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                ]
+                trucks_info = ["نقل أصباغ ومواد إنهاء: **1 سيارة**"]
+
+        elif "الأرضيات" in item_choice:
+            unit_label = "م²"
+            final_qty = net_area_m2
+            tile_area_with_waste = final_qty * 1.08
+            cem_ton = final_qty * 0.018 * 1.05
+            sand_m3 = final_qty * 0.060 * 1.08
+            base_crew_days = max(1, math.ceil(final_qty / 12.0))
+            grout_water_cost = base_crew_days * 10000.0
+            mat_cost = (tile_area_with_waste * p_ceramic) + (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + grout_water_cost
+            skilled_role_txt = "خلفة مبلّط"
+            skilled_per_crew = 1
+            unskilled_per_crew = 3
+
+            materials_breakdown = [
+                f"السيراميك/الكاشي (مع هدر 8%): **{tile_area_with_waste:.2f} م²**",
+                f"السمنت العادي: **{cem_ton:.2f} طن** | الرمل: **{sand_m3:.2f} م³**"
             ]
             trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
-        elif "البياض" in finishing_subtype:
-            gypsum_ton = (final_qty * 0.025) * 1.08
-            base_crew_days = max(1, math.ceil(final_qty / 18.0))
-            scaff_cost = base_crew_days * 12000.0
-            mat_cost = (gypsum_ton * p_gypsum) + scaff_cost
-            labor_days_info = {"عامل ماهر (خلفة بيّاض)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 2}
-            materials_breakdown = [
-                f"الجص والبورك للبياض (سمك 2 سم + هدر 8%): **{gypsum_ton:.2f} طن**",
-                f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
-            ]
-            trucks_info = ["نقل جص وبورك (سيارة حمل متوسطة): **1 سيارة**"]
+
         else:
-            paint_liters = math.ceil((final_qty * paint_coats * 0.13) * 1.05)
-            base_crew_days = max(1, math.ceil(final_qty / 40.0))
-            scaff_cost = base_crew_days * 10000.0
-            mat_cost = (paint_liters * p_paint) + scaff_cost
-            labor_days_info = {"عامل ماهر (خلفة صبّاغ)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 1}
-            materials_breakdown = [
-                f"الأصباغ ({paint_coats} وجه + هدر 5%): **{paint_liters} لتر**",
-                f"المعجون والسنفرة والسقالات ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
-            ]
-            trucks_info = ["نقل أصباغ ومواد إنهاء: **1 سيارة**"]
+            unit_label = "م³"
+            final_qty = vol_m3
+            if "دفن" in earthwork_subtype:
+                loose_soil_m3 = final_qty * 1.20
+                base_crew_days = max(1, math.ceil(final_qty / 160.0))
+                compactor_cost = base_crew_days * 75000.0
+                mat_cost = (loose_soil_m3 * (p_sand * 0.70)) + compactor_cost
+                skilled_role_txt = "سائق آلية"
+                skilled_per_crew = 0
+                unskilled_per_crew = 3
+                materials_breakdown = [
+                    f"كمية التراب النظيف / السبيس المفكك (معامل حدل 1.20): **{loose_soil_m3:.2f} م³**",
+                    f"آليات الحدل والكريدر والرش بالماء ({base_crew_days} يوم): **{compactor_cost:,.0f} د.ع**"
+                ]
+                trucks_info = [f"قلاب تراب/سبيس (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
+            else:
+                loose_soil_m3 = final_qty * 1.25
+                base_crew_days = max(1, math.ceil(final_qty / 40.0))
+                excavator_cost = base_crew_days * 120000.0
+                mat_cost = excavator_cost
+                skilled_role_txt = "مشغّل حفارة"
+                skilled_per_crew = 1
+                unskilled_per_crew = 3
+                materials_breakdown = [
+                    f"كمية الحفريات المفككة للنقل (معامل انتفاش 1.25): **{loose_soil_m3:.2f} م³**",
+                    f"آليات الحفر والرفع ({base_crew_days} يوم): **{excavator_cost:,.0f} د.ع**"
+                ]
+                trucks_info = [f"قلاب نقل أنقاض وتراب (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
 
-    elif "الأرضيات" in item_choice:
-        unit_label = "م²"
-        final_qty = net_area_m2
-        tile_area_with_waste = final_qty * 1.08
-        cem_ton = final_qty * 0.018 * 1.05
-        sand_m3 = final_qty * 0.060 * 1.08
-        base_crew_days = max(1, math.ceil(final_qty / 12.0))
-        grout_water_cost = base_crew_days * 10000.0
-        mat_cost = (tile_area_with_waste * p_ceramic) + (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + grout_water_cost
-        labor_days_info = {"عامل ماهر (خلفة مبلّط)": base_crew_days * 1, "عامل غير ماهر": base_crew_days * 3}
+        crew_days = max(1, math.ceil(base_crew_days / num_crews))
 
-        materials_breakdown = [
-            f"السيراميك/الكاشي (مع هدر 8%): **{tile_area_with_waste:.2f} م²**",
-            f"السمنت العادي: **{cem_ton:.2f} طن** | الرمل: **{sand_m3:.2f} م³**"
-        ]
-        trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
+        if skilled_per_crew > 0 or extra_skilled > 0 or custom_skilled_days > 0:
+            sk_cnt = max(0, (skilled_per_crew * num_crews) + extra_skilled)
+            sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else (crew_days * sk_cnt)
+            if custom_skilled_days > 0:
+                sk_label = f"عامل ماهر ({skilled_role_txt} — تحديد يدوي للأيام)"
+            else:
+                sk_label = f"عامل ماهر ({skilled_role_txt}: {sk_cnt} × {crew_days} يوم)"
+            labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
 
-    else:
-        unit_label = "م³"
-        final_qty = vol_m3
-        if "دفن" in earthwork_subtype:
-            loose_soil_m3 = final_qty * 1.20
-            base_crew_days = max(1, math.ceil(final_qty / 160.0))
-            compactor_cost = base_crew_days * 75000.0
-            mat_cost = (loose_soil_m3 * (p_sand * 0.70)) + compactor_cost
-            labor_days_info = {"عامل غير ماهر": base_crew_days * 3}
-            materials_breakdown = [
-                f"كمية التراب النظيف / السبيس المفكك (معامل حدل 1.20): **{loose_soil_m3:.2f} م³**",
-                f"آليات الحدل والكريدر والرش بالماء ({base_crew_days} يوم): **{compactor_cost:,.0f} د.ع**"
-            ]
-            trucks_info = [f"قلاب تراب/سبيس (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
-        else:
-            loose_soil_m3 = final_qty * 1.25
-            base_crew_days = max(1, math.ceil(final_qty / 40.0))
-            excavator_cost = base_crew_days * 120000.0
-            mat_cost = excavator_cost
-            labor_days_info = {"عامل ماهر (مشغّل حفارة)": base_crew_days * 1, "عامل غير ماهر (تعديل)": base_crew_days * 3}
-            materials_breakdown = [
-                f"كمية الحفريات المفككة للنقل (معامل انتفاش 1.25): **{loose_soil_m3:.2f} م³**",
-                f"آليات الحفر والرفع ({base_crew_days} يوم): **{excavator_cost:,.0f} د.ع**"
-            ]
-            trucks_info = [f"قلاب نقل أنقاض وتراب (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
+        if custom_semi_days > 0:
+            labor_rows_detailed.append(("عامل شبه ماهر (تحديد يدوي للأيام)", int(custom_semi_days), w_semi))
 
-    # أيام الكادر التنفيذي (مستقل وحده على الفقرة)
-    crew_days = max(1, math.ceil(base_crew_days / num_crews))
+        if unskilled_per_crew > 0 or extra_unskilled > 0 or custom_unskilled_days > 0:
+            un_cnt = max(0, (unskilled_per_crew * num_crews) + extra_unskilled)
+            un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else (crew_days * un_cnt)
+            if custom_unskilled_days > 0:
+                un_label = "عامل غير ماهر (تحديد يدوي للأيام)"
+            else:
+                un_label = f"عامل غير ماهر ({un_cnt} عمال × {crew_days} يوم)"
+            labor_rows_detailed.append((un_label, un_tot, w_unskilled))
 
-    if extra_skilled != 0:
-        applied_sk = False
-        for role in list(labor_days_info.keys()):
-            if "ماهر (" in role:
-                labor_days_info[role] = max(0, labor_days_info[role] + (crew_days * extra_skilled))
-                applied_sk = True
-                break
-        if not applied_sk and extra_skilled > 0:
-            labor_days_info["عامل ماهر إضافي (تعديل الكادر)"] = crew_days * extra_skilled
-
-    if extra_unskilled != 0:
-        applied_un = False
-        for role in list(labor_days_info.keys()):
-            if "ماهر (" not in role and "شبه" not in role:
-                labor_days_info[role] = max(0, labor_days_info[role] + (crew_days * extra_unskilled))
-                applied_un = True
-                break
-        if not applied_un and extra_unskilled > 0:
-            labor_days_info["عامل غير ماهر إضافي (تعديل الكادر)"] = crew_days * extra_unskilled
-
-    labor_cost = 0.0
-    for role, days in labor_days_info.items():
-        if "ماهر (" in role:
-            labor_cost += days * w_skilled
-        elif "شبه" in role:
-            labor_cost += days * w_semi
-        else:
-            labor_cost += days * w_unskilled
+    labor_cost = sum(days * rate for _, days, rate in labor_rows_detailed)
 
     # أيام الكادر الإشرافي والإداري والحراس (تتغير وحدها بشكل مستقل عند إدخال رقم، أو تتبع الكادر تلقائياً عند 0)
     sup_days = int(custom_sup_days) if custom_sup_days > 0 else crew_days
@@ -1290,14 +1342,8 @@ with col2:
                 st.write(f"- 🚛 {tr}")
         with c_an2:
             st.markdown(f"**👷 الكادر التنفيذي المباشر ({selected_gov} — {num_crews} فرقة):**")
-            for role, days in labor_days_info.items():
-                if "ماهر (" in role:
-                    rate = w_skilled
-                elif "شبه" in role:
-                    rate = w_semi
-                else:
-                    rate = w_unskilled
-                st.write(f"- {role}: **{days} يوم** × {rate:,.0f} د.ع")
+            for role_lbl, days, rate in labor_rows_detailed:
+                st.write(f"- {role_lbl}: **{days} يوم** × {rate:,.0f} د.ع")
 
             st.markdown(f"**🧑‍💼 الكادر الإشرافي والإداري والحراس ({sup_days} يوم):**")
             st.write(f"- المهندس المشرف: **{sup_days} يوم** × {w_engineer:,.0f} د.ع")
