@@ -12,6 +12,7 @@ import matplotlib.patches as patches
 import ezdxf
 from fpdf import FPDF
 from datetime import datetime
+from voice_robot import render_voice_robot_interface
 
 # ==========================================
 # إعدادات الصفحة وتنسيق الواجهة العربية (متجاوب للحاسبة والهاتف)
@@ -256,7 +257,7 @@ def load_ai_and_data():
         recs.append(pd.DataFrame({
             'Item_Code': ic, 'Cement_Ord_Ton': co, 'Cement_Res_Ton': cr, 'Sand_Price_m3': sa,
             'Gravel_Price_m3': gr, 'Brick_Price_1000': br, 'Rebar_Price_Ton': rb, 'Asphalt_Price_Ton': ap,
-            'Gypsum_Price_Ton': gy, 'Ceramic_Price_m2': ce, 'Paint_Price_Liter': pa, 'Wood_Price_m3': wo,
+            'Gypsum_Price_Ton': gy, 'Ceramic_Price_m2': ce, 'Paint_Price_Liter': pa, 'Wood_m3': wo,
             'Skilled_Worker_Wage': ws, 'Semi_Skilled_Wage': wm, 'Unskilled_Worker_Wage': wu,
             'Engineer_Wage': we, 'Admin_Wage': wa, 'Guard_Wage': wg,
             'Profit_Margin': pm, 'Final_Unit_Price_IQD': dc * (1 + pm)
@@ -552,1049 +553,1072 @@ st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_mo
 st.divider()
 
 # ==========================================
-# 5. مدخلات المشروع والتسعير القياسي الذكي
+# اختيار طريقة العمل في أعلى الواجهة (الإدخال اليدوي الاعتيادي أو الروبوت الصوتي الذكي)
 # ==========================================
-col1, col2 = st.columns([1, 1.35])
-
-item_code_map = {
-    "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]": 1,
-    "الأسس المسلحة (Reinforced Foundations) [1:2:4]": 2,
-    "الأعمدة الخرسانية المسلحة (RC Columns)": 3,
-    "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)": 3,
-    "أعمال البناء بالطابوق / البلوك (Masonry Walls)": 4,
-    "أعمال حديد التسليح والشيلمان (Reinforcement Steel)": 5,
-    "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)": 6,
-    "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)": 7,
-    "أعمال الأرضيات والسيراميك والمرمر (Flooring)": 8,
-    "الأعمال الترابية والحفريات والدفن (Earthworks)": 9
-}
-
-building_items_map = {
-    "بناية متعددة الطوابق (Multi-Story Building)": [
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
-        "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
-        "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
-        "الأعمال الترابية والحفريات والدفن (Earthworks)"
+st.markdown("### 🎛️ اختر طريقة العمل:")
+work_mode = st.radio(
+    "طريقة العمل:",
+    options=[
+        "✍️ الإدخال اليدوي الاعتيادي (إكمال العمل بالواجهة الأصلية)",
+        "🤖 المهندس الصوتي الذكي (الروبوت الناطق التفاعلي)"
     ],
-    "بيوت سكنية (Residential Houses)": [
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
-        "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
-        "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
-        "الأعمال الترابية والحفريات والدفن (Earthworks)"
-    ],
-    "مدارس ومؤسسات تعليمية (Schools)": [
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
-        "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
-        "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
-        "الأعمال الترابية والحفريات والدفن (Earthworks)"
-    ],
-    "مستشفى / مركز صحي (Hospital & Medical)": [
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
-        "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
-        "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
-        "الأعمال الترابية والحفريات والدفن (Earthworks)"
-    ],
-    "طرق وجسور ومجسرات (Roads & Bridges)": [
-        "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)",
-        "الأعمال الترابية والحفريات والدفن (Earthworks)",
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)"
-    ],
-    "شبكات مجاري ومياه (Water & Sewage)": [
-        "الأعمال الترابية والحفريات والدفن (Earthworks)",
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
-        "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
-        "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)"
-    ],
-    "سياجات وجملونات ومخازن (Warehouses & Fences)": [
-        "الأعمال الترابية والحفريات والدفن (Earthworks)",
-        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
-        "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
-        "الأعمدة الخرسانية المسلحة (RC Columns)",
-        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
-        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
-        "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
-        "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)"
-    ]
-}
+    horizontal=True,
+    label_visibility="collapsed"
+)
+st.divider()
 
-concrete_grade_presets = {
-    "C15/C16 (نسبة 1:3:6 - صافي 200 كغم سمنت/م³ | مع الضياع 210 كغم/م³)": (200.0, 0.450, 0.900, "1:3:6"),
-    "C20 (نسبة 1:2:4 - صافي 300 كغم سمنت/م³ | مع الضياع 315 كغم/م³)": (300.0, 0.420, 0.840, "1:2:4"),
-    "C25 (نسبة 1:1.5:3 - صافي 400 كغم سمنت/م³ | مع الضياع 420 كغم/م³)": (400.0, 0.410, 0.820, "1:1.5:3"),
-    "C30 (نسبة 1:1.4:2.8 [تصميمية] - صافي 430 كغم سمنت/م³ | مع الضياع 450 كغم/م³)": (430.0, 0.400, 0.800, "1:1.4:2.8"),
-    "C35 (نسبة 1:1.25:2.5 [تصميمية] - صافي 452 كغم سمنت/م³ | مع الضياع 475 كغم/م³)": (452.0, 0.390, 0.780, "1:1.25:2.5"),
-    "C40 (نسبة 1:1.15:2.3 [تصميمية] - صافي 476 كغم سمنت/م³ | مع الضياع 500 كغم/م³)": (476.0, 0.380, 0.750, "1:1.15:2.3"),
-    "C45 (نسبة 1:1:2 [عالية المقاومة] - صافي 505 كغم سمنت/م³ | مع الضياع 530 كغم/م³)": (505.0, 0.360, 0.720, "1:1:2"),
-    "خلطة تصميمية مخصصة (تعديل حر لنسب الخلط حسب توجيهات المهندس المشرف)": (452.0, 0.390, 0.780, "خلطة مخصصة")
-}
+if work_mode == "🤖 المهندس الصوتي الذكي (الروبوت الناطق التفاعلي)":
+    render_voice_robot_interface(
+        ai_bundle=ai_bundle,
+        timeline_df=timeline_df,
+        gov_df=gov_df,
+        origin_multipliers=origin_multipliers,
+    )
+else:
+    # ==========================================
+    # 5. مدخلات المشروع والتسعير القياسي الذكي
+    # ==========================================
+    col1, col2 = st.columns([1, 1.35])
 
-with col1:
-    st.header("1️⃣ تحديد نوع المنشأ والموقع والزمن")
-    project_name = st.text_input("اسم المشروع", value="مشروع إنشاء مجمع إداري وسكني متكامل")
-    
-    b_col1, b_col2 = st.columns(2)
-    with b_col1:
-        building_choice = st.selectbox("نوع المنشأ الهندسي", options=list(building_items_map.keys()), index=0)
-    with b_col2:
-        available_items = building_items_map[building_choice]
-        item_choice = st.selectbox("اختر الفقرة الإنشائية (حسب نوع المنشأ)", options=available_items, index=0)
-    st.caption(f"📌 الفقرات الإنشائية المتوافقة مع ({building_choice.split('(')[0].strip()}): **{len(available_items)} فقرات قياسية**")
+    item_code_map = {
+        "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]": 1,
+        "الأسس المسلحة (Reinforced Foundations) [1:2:4]": 2,
+        "الأعمدة الخرسانية المسلحة (RC Columns)": 3,
+        "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)": 3,
+        "أعمال البناء بالطابوق / البلوك (Masonry Walls)": 4,
+        "أعمال حديد التسليح والشيلمان (Reinforcement Steel)": 5,
+        "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)": 6,
+        "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)": 7,
+        "أعمال الأرضيات والسيراميك والمرمر (Flooring)": 8,
+        "الأعمال الترابية والحفريات والدفن (Earthworks)": 9
+    }
 
-    gov_list = gov_df["Governorate"].tolist()
-    default_gov_idx = gov_list.index("المثنى") if "المثنى" in gov_list else 0
+    building_items_map = {
+        "بناية متعددة الطوابق (Multi-Story Building)": [
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
+            "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
+            "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
+            "الأعمال الترابية والحفريات والدفن (Earthworks)"
+        ],
+        "بيوت سكنية (Residential Houses)": [
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
+            "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
+            "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
+            "الأعمال الترابية والحفريات والدفن (Earthworks)"
+        ],
+        "مدارس ومؤسسات تعليمية (Schools)": [
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
+            "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
+            "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
+            "الأعمال الترابية والحفريات والدفن (Earthworks)"
+        ],
+        "مستشفى / مركز صحي (Hospital & Medical)": [
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
+            "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)",
+            "أعمال الأرضيات والسيراميك والمرمر (Flooring)",
+            "الأعمال الترابية والحفريات والدفن (Earthworks)"
+        ],
+        "طرق وجسور ومجسرات (Roads & Bridges)": [
+            "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)",
+            "الأعمال الترابية والحفريات والدفن (Earthworks)",
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)"
+        ],
+        "شبكات مجاري ومياه (Water & Sewage)": [
+            "الأعمال الترابية والحفريات والدفن (Earthworks)",
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
+            "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
+            "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)"
+        ],
+        "سياجات وجملونات ومخازن (Warehouses & Fences)": [
+            "الأعمال الترابية والحفريات والدفن (Earthworks)",
+            "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
+            "الأسس المسلحة (Reinforced Foundations) [1:2:4]",
+            "الأعمدة الخرسانية المسلحة (RC Columns)",
+            "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)",
+            "أعمال حديد التسليح والشيلمان (Reinforcement Steel)",
+            "أعمال البناء بالطابوق / البلوك (Masonry Walls)",
+            "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)"
+        ]
+    }
 
-    c_loc1, c_loc2, c_loc3 = st.columns(3)
-    with c_loc1:
-        selected_gov = st.selectbox("المحافظة (18 محافظة)", options=gov_list, index=default_gov_idx)
-    with c_loc2:
-        selected_year = st.selectbox("السنة التنبؤية", options=[2026, 2027, 2028, 2029, 2030], index=0)
-    with c_loc3:
-        selected_month = st.selectbox("الشهر", options=list(range(1, 13)), index=10)
+    concrete_grade_presets = {
+        "C15/C16 (نسبة 1:3:6 - صافي 200 كغم سمنت/م³ | مع الضياع 210 كغم/م³)": (200.0, 0.450, 0.900, "1:3:6"),
+        "C20 (نسبة 1:2:4 - صافي 300 كغم سمنت/م³ | مع الضياع 315 كغم/م³)": (300.0, 0.420, 0.840, "1:2:4"),
+        "C25 (نسبة 1:1.5:3 - صافي 400 كغم سمنت/م³ | مع الضياع 420 كغم/م³)": (400.0, 0.410, 0.820, "1:1.5:3"),
+        "C30 (نسبة 1:1.4:2.8 [تصميمية] - صافي 430 كغم سمنت/م³ | مع الضياع 450 كغم/م³)": (430.0, 0.400, 0.800, "1:1.4:2.8"),
+        "C35 (نسبة 1:1.25:2.5 [تصميمية] - صافي 452 كغم سمنت/م³ | مع الضياع 475 كغم/م³)": (452.0, 0.390, 0.780, "1:1.25:2.5"),
+        "C40 (نسبة 1:1.15:2.3 [تصميمية] - صافي 476 كغم سمنت/م³ | مع الضياع 500 كغم/م³)": (476.0, 0.380, 0.750, "1:1.15:2.3"),
+        "C45 (نسبة 1:1:2 [عالية المقاومة] - صافي 505 كغم سمنت/م³ | مع الضياع 530 كغم/م³)": (505.0, 0.360, 0.720, "1:1:2"),
+        "خلطة تصميمية مخصصة (تعديل حر لنسب الخلط حسب توجيهات المهندس المشرف)": (452.0, 0.390, 0.780, "خلطة مخصصة")
+    }
 
-    c_opt1, c_opt2 = st.columns(2)
-    with c_opt1:
-        origin_choice = st.selectbox("منشأ المواد (حسب النشرة)", options=list(origin_multipliers.keys()), index=0)
-    with c_opt2:
-        profit_pct = st.slider("الأرباح والمصاريف الإدارية العامة للمكتب (%)", min_value=20, max_value=25, value=20)
+    with col1:
+        st.header("1️⃣ تحديد نوع المنشأ والموقع والزمن")
+        project_name = st.text_input("اسم المشروع", value="مشروع إنشاء مجمع إداري وسكني متكامل")
+        
+        b_col1, b_col2 = st.columns(2)
+        with b_col1:
+            building_choice = st.selectbox("نوع المنشأ الهندسي", options=list(building_items_map.keys()), index=0)
+        with b_col2:
+            available_items = building_items_map[building_choice]
+            item_choice = st.selectbox("اختر الفقرة الإنشائية (حسب نوع المنشأ)", options=available_items, index=0)
+        st.caption(f"📌 الفقرات الإنشائية المتوافقة مع ({building_choice.split('(')[0].strip()}): **{len(available_items)} فقرات قياسية**")
 
-    apply_regional_transport = st.checkbox("تطبيق معامل النقل الإقليمي للمحافظة على أسعار المواد", value=False, help="اتركه غير مفعّل لمطابقة أسعار نشرة وزارة التخطيط حرفياً دون أي تعديل.")
+        gov_list = gov_df["Governorate"].tolist()
+        default_gov_idx = gov_list.index("المثنى") if "المثنى" in gov_list else 0
 
-    # شريحة التحكم المستقل بأيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل
-    with st.expander("👷 أيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل (افتراضي: الدليل القياسي — افتح للتعديل)", expanded=False):
-        st.caption("اترك القيمة (0) للحساب التلقائي القياسي، أو اكتب عدد الأيام مباشرة لأي فئة تريد تغيير أيامها:")
-        c_sup1, c_sup2 = st.columns(2)
-        with c_sup1:
-            custom_sup_days = st.number_input(
-                "أيام الكادر الإشرافي والإداري والحراس (0 = تلقائي قياسي)",
-                min_value=0, max_value=3650, value=0, step=1,
-                help="يغيّر أيام المهندس المشرف والإداري والحراس فقط بشكل مستقل."
+        c_loc1, c_loc2, c_loc3 = st.columns(3)
+        with c_loc1:
+            selected_gov = st.selectbox("المحافظة (18 محافظة)", options=gov_list, index=default_gov_idx)
+        with c_loc2:
+            selected_year = st.selectbox("السنة التنبؤية", options=[2026, 2027, 2028, 2029, 2030], index=0)
+        with c_loc3:
+            selected_month = st.selectbox("الشهر", options=list(range(1, 13)), index=10)
+
+        c_opt1, c_opt2 = st.columns(2)
+        with c_opt1:
+            origin_choice = st.selectbox("منشأ المواد (حسب النشرة)", options=list(origin_multipliers.keys()), index=0)
+        with c_opt2:
+            profit_pct = st.slider("الأرباح والمصاريف الإدارية العامة للمكتب (%)", min_value=20, max_value=25, value=20)
+
+        apply_regional_transport = st.checkbox("تطبيق معامل النقل الإقليمي للمحافظة على أسعار المواد", value=False, help="اتركه غير مفعّل لمطابقة أسعار نشرة وزارة التخطيط حرفياً دون أي تعديل.")
+
+        # شريحة التحكم المستقل بأيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل
+        with st.expander("👷 أيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل (افتراضي: الدليل القياسي — افتح للتعديل)", expanded=False):
+            st.caption("اترك القيمة (0) للحساب التلقائي القياسي، أو اكتب عدد الأيام مباشرة لأي فئة تريد تغيير أيامها:")
+            c_sup1, c_sup2 = st.columns(2)
+            with c_sup1:
+                custom_sup_days = st.number_input(
+                    "أيام الكادر الإشرافي والإداري والحراس (0 = تلقائي قياسي)",
+                    min_value=0, max_value=3650, value=0, step=1,
+                    help="يغيّر أيام المهندس المشرف والإداري والحراس فقط بشكل مستقل."
+                )
+            with c_sup2:
+                extra_guards = st.number_input("تعديل الحراس يومياً (-1 للإلغاء / + للزيادة)", min_value=-1, max_value=10, value=0, step=1, help="الافتراضي 1 حارس يومياً حسب جدول المحافظة.")
+
+            c_exd1, c_exd2, c_exd3 = st.columns(3)
+            with c_exd1:
+                custom_skilled_days = st.number_input("أيام العامل الماهر / الخلفة (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل الماهر مباشرة.")
+            with c_exd2:
+                custom_semi_days = st.number_input("أيام العامل شبه الماهر (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل شبه الماهر مباشرة.")
+            with c_exd3:
+                custom_unskilled_days = st.number_input("أيام العامل غير الماهر (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل غير الماهر مباشرة.")
+
+            c_cw1, c_cw2, c_cw3 = st.columns(3)
+            with c_cw1:
+                num_crews = st.number_input("عدد فرق العمل التنفيذية", min_value=1, max_value=20, value=1, step=1, help="1 = فرقة واحدة حسب الدليل القياسي.")
+            with c_cw2:
+                extra_skilled = st.number_input("تعديل العمال الماهرين / الخلفات (-/+)", min_value=-10, max_value=20, value=0, step=1)
+            with c_cw3:
+                extra_unskilled = st.number_input("تعديل العمال غير الماهرين (-/+)", min_value=-20, max_value=30, value=0, step=1)
+
+        st.divider()
+        st.header("2️⃣ إدخال أبعاد ومواصفات الفقرة")
+        part_name = st.text_input("وصف الجزء الإنشائي", value="الجزء الأول - القاطع A")
+
+        concrete_grade = "C25 (نسبة 1:1.5:3 - صافي 400 كغم سمنت/م³ | مع الضياع 420 كغم/م³)"
+        c_kg_net, s_m3_net, g_m3_net = 400.0, 0.410, 0.820
+        custom_mix_ratio = "1:1.5:3"
+        fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
+        rc_rebar_kg_m3 = 150.0
+        rc_rebar_dia = 16
+        rc_rebar_bar_len = 12.0
+        slab_beam_type = "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)"
+        upper_floor_slab = False
+        spec_summary_ar = ""
+        spec_summary_en = ""
+
+        brick_type = "طابوق عادي (24×11.5×7.5 سم)"
+        brick_waste_pct = 5
+        masonry_floor_lvl = "طابق أرضي (0%)"
+        openings_area = 0.0
+        rebar_dia = 16
+        rebar_bar_len = 12.0
+        finishing_subtype = "البياض بالجص والبورك (سمك 2 سم - 18 م²/يوم)"
+        paint_coats = 2
+        earthwork_subtype = "دفن وحدل ميكانيكي بالتراب النظيف / السبيس (160 م³/يوم)"
+
+        if "خرسانة" in item_choice or "الأسس" in item_choice or "الأعمدة" in item_choice or "السقوف" in item_choice:
+            grade_options = list(concrete_grade_presets.keys())
+            default_grade_idx = 0 if "(1-1)" in item_choice else (1 if "الأسس المسلحة" in item_choice else 2)
+            concrete_grade = st.selectbox(
+                "فئة مقاومة الخرسانة (اختر المقاومة بحرية لأي فقرة)",
+                options=grade_options,
+                index=default_grade_idx
             )
-        with c_sup2:
-            extra_guards = st.number_input("تعديل الحراس يومياً (-1 للإلغاء / + للزيادة)", min_value=-1, max_value=10, value=0, step=1, help="الافتراضي 1 حارس يومياً حسب جدول المحافظة.")
+            preset_c, preset_s, preset_g, preset_mix = concrete_grade_presets[concrete_grade]
+            g_key = f"{item_choice}_{concrete_grade}"
 
-        c_exd1, c_exd2, c_exd3 = st.columns(3)
-        with c_exd1:
-            custom_skilled_days = st.number_input("أيام العامل الماهر / الخلفة (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل الماهر مباشرة.")
-        with c_exd2:
-            custom_semi_days = st.number_input("أيام العامل شبه الماهر (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل شبه الماهر مباشرة.")
-        with c_exd3:
-            custom_unskilled_days = st.number_input("أيام العامل غير الماهر (0 = قياسي)", min_value=0, max_value=3650, value=0, step=1, help="تحديد مجموع أيام عمل العامل غير الماهر مباشرة.")
+            if "الأعمدة" in item_choice:
+                default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
+                default_rc_rebar = 150.0
+            elif "السقوف" in item_choice:
+                c_el1, c_el2 = st.columns(2)
+                with c_el1:
+                    slab_beam_type = st.selectbox("نوع العضو الإنشائي (الدليل القياسي)", options=[
+                        "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)",
+                        "جسور مسلحة (قالب 11.0 م²/م³ - إنتاجية 7 م²/يوم)"
+                    ])
+                with c_el2:
+                    upper_floor_slab = st.checkbox("طوابق عليا (+15% لأجور قالب السقوف)", value=False)
+                if "جسور" in slab_beam_type:
+                    default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 11.00, 10.0, 7.0, 2
+                    default_rc_rebar = 130.0
+                else:
+                    default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.25, 10.0, 10.0, 1
+                    default_rc_rebar = 110.0
+            elif "الأسس المسلحة" in item_choice:
+                default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
+                default_rc_rebar = 85.0
+            else:
+                default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
+                default_rc_rebar = 0.0
 
-        c_cw1, c_cw2, c_cw3 = st.columns(3)
-        with c_cw1:
-            num_crews = st.number_input("عدد فرق العمل التنفيذية", min_value=1, max_value=20, value=1, step=1, help="1 = فرقة واحدة حسب الدليل القياسي.")
-        with c_cw2:
-            extra_skilled = st.number_input("تعديل العمال الماهرين / الخلفات (-/+)", min_value=-10, max_value=20, value=0, step=1)
-        with c_cw3:
-            extra_unskilled = st.number_input("تعديل العمال غير الماهرين (-/+)", min_value=-20, max_value=30, value=0, step=1)
+            with st.expander("🧪 تخصيص نسب الخلط ومكونات 1 م³ والقالب (حسب توجيهات المهندس المشرف)", expanded=True):
+                st.caption("تتحدث القيم تلقائياً عند تغيير فئة المقاومة أعلاه، ويمكنك تعديل أي رقم بحرية تامة:")
+                mx1, mx2 = st.columns(2)
+                with mx1:
+                    custom_mix_ratio = st.text_input("نسبة الخلط (سمنت : رمل : حصى)", value=preset_mix, key=f"mix_{g_key}")
+                with mx2:
+                    c_kg_net = st.number_input("السمنت الصافي (كغم / م³)", min_value=100.0, max_value=700.0, value=float(preset_c), step=5.0, key=f"cem_{g_key}", help="يُضاف إليه 5% نسبة ضياع تلقائياً في الحسابات.")
+                mx3, mx4, mx5 = st.columns(3)
+                with mx3:
+                    s_m3_net = st.number_input("الرمل الصافي (م³ / م³)", min_value=0.10, max_value=1.00, value=float(preset_s), step=0.01, format="%.2f", key=f"snd_{g_key}")
+                with mx4:
+                    g_m3_net = st.number_input("الحصى الصافي (م³ / م³)", min_value=0.20, max_value=1.50, value=float(preset_g), step=0.01, format="%.2f", key=f"grv_{g_key}")
+                with mx5:
+                    fw_ratio = st.number_input("القالب (م² / م³)", min_value=0.0, max_value=25.0, value=float(default_fw_ratio), step=0.25, format="%.2f", key=f"fw_{item_choice}_{slab_beam_type}")
+                if "المسلحة" in item_choice:
+                    rb_c1, rb_c2, rb_c3 = st.columns(3)
+                    with rb_c1:
+                        rc_rebar_kg_m3 = st.number_input("نسبة التسليح (كغم/م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}")
+                    with rb_c2:
+                        rc_rebar_dia = st.selectbox("قطر الشيش (ملم)", options=[10, 12, 16, 20, 25, 32], index=2, key=f"rc_dia_{item_choice}")
+                    with rb_c3:
+                        rc_rebar_bar_len = st.number_input("طول الشيش (م)", min_value=6.0, max_value=18.0, value=12.0, step=1.0, key=f"rc_len_{item_choice}")
 
-    st.divider()
-    st.header("2️⃣ إدخال أبعاد ومواصفات الفقرة")
-    part_name = st.text_input("وصف الجزء الإنشائي", value="الجزء الأول - القاطع A")
+            grade_short = concrete_grade.split("(")[0].strip()
+            spec_summary_ar = f"مقاومة {grade_short} | خلطة {custom_mix_ratio} ({c_kg_net:.0f} كغم سمنت صافي/م³)"
+            spec_summary_en = f"{grade_short} ({custom_mix_ratio})"
 
-    concrete_grade = "C25 (نسبة 1:1.5:3 - صافي 400 كغم سمنت/م³ | مع الضياع 420 كغم/م³)"
-    c_kg_net, s_m3_net, g_m3_net = 400.0, 0.410, 0.820
-    custom_mix_ratio = "1:1.5:3"
-    fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
-    rc_rebar_kg_m3 = 150.0
-    rc_rebar_dia = 16
-    rc_rebar_bar_len = 12.0
-    slab_beam_type = "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)"
-    upper_floor_slab = False
-    spec_summary_ar = ""
-    spec_summary_en = ""
-
-    brick_type = "طابوق عادي (24×11.5×7.5 سم)"
-    brick_waste_pct = 5
-    masonry_floor_lvl = "طابق أرضي (0%)"
-    openings_area = 0.0
-    rebar_dia = 16
-    rebar_bar_len = 12.0
-    finishing_subtype = "البياض بالجص والبورك (سمك 2 سم - 18 م²/يوم)"
-    paint_coats = 2
-    earthwork_subtype = "دفن وحدل ميكانيكي بالتراب النظيف / السبيس (160 م³/يوم)"
-
-    if "خرسانة" in item_choice or "الأسس" in item_choice or "الأعمدة" in item_choice or "السقوف" in item_choice:
-        grade_options = list(concrete_grade_presets.keys())
-        default_grade_idx = 0 if "(1-1)" in item_choice else (1 if "الأسس المسلحة" in item_choice else 2)
-        concrete_grade = st.selectbox(
-            "فئة مقاومة الخرسانة (اختر المقاومة بحرية لأي فقرة)",
-            options=grade_options,
-            index=default_grade_idx
-        )
-        preset_c, preset_s, preset_g, preset_mix = concrete_grade_presets[concrete_grade]
-        g_key = f"{item_choice}_{concrete_grade}"
-
-        if "الأعمدة" in item_choice:
-            default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
-            default_rc_rebar = 150.0
-        elif "السقوف" in item_choice:
-            c_el1, c_el2 = st.columns(2)
-            with c_el1:
-                slab_beam_type = st.selectbox("نوع العضو الإنشائي (الدليل القياسي)", options=[
-                    "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)",
-                    "جسور مسلحة (قالب 11.0 م²/م³ - إنتاجية 7 م²/يوم)"
+        elif "الطابوق" in item_choice:
+            b_t1, b_t2 = st.columns(2)
+            with b_t1:
+                brick_type = st.selectbox("نوع الطابوق / البلوك", options=[
+                    "طابوق عادي (24×11.5×7.5 سم)",
+                    "طابوق جمهوري (24×11.5×7.5 سم)",
+                    "ثرمستون (60×20×20 سم)",
+                    "بلوك إسمنتي كبير (40×20×20 سم)"
                 ])
-            with c_el2:
-                upper_floor_slab = st.checkbox("طوابق عليا (+15% لأجور قالب السقوف)", value=False)
-            if "جسور" in slab_beam_type:
-                default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 11.00, 10.0, 7.0, 2
-                default_rc_rebar = 130.0
-            else:
-                default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.25, 10.0, 10.0, 1
-                default_rc_rebar = 110.0
-        elif "الأسس المسلحة" in item_choice:
-            default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
-            default_rc_rebar = 85.0
-        else:
-            default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
-            default_rc_rebar = 0.0
-
-        with st.expander("🧪 تخصيص نسب الخلط ومكونات 1 م³ والقالب (حسب توجيهات المهندس المشرف)", expanded=True):
-            st.caption("تتحدث القيم تلقائياً عند تغيير فئة المقاومة أعلاه، ويمكنك تعديل أي رقم بحرية تامة:")
-            mx1, mx2 = st.columns(2)
-            with mx1:
-                custom_mix_ratio = st.text_input("نسبة الخلط (سمنت : رمل : حصى)", value=preset_mix, key=f"mix_{g_key}")
-            with mx2:
-                c_kg_net = st.number_input("السمنت الصافي (كغم / م³)", min_value=100.0, max_value=700.0, value=float(preset_c), step=5.0, key=f"cem_{g_key}", help="يُضاف إليه 5% نسبة ضياع تلقائياً في الحسابات.")
-            mx3, mx4, mx5 = st.columns(3)
-            with mx3:
-                s_m3_net = st.number_input("الرمل الصافي (م³ / م³)", min_value=0.10, max_value=1.00, value=float(preset_s), step=0.01, format="%.2f", key=f"snd_{g_key}")
-            with mx4:
-                g_m3_net = st.number_input("الحصى الصافي (م³ / م³)", min_value=0.20, max_value=1.50, value=float(preset_g), step=0.01, format="%.2f", key=f"grv_{g_key}")
-            with mx5:
-                fw_ratio = st.number_input("القالب (م² / م³)", min_value=0.0, max_value=25.0, value=float(default_fw_ratio), step=0.25, format="%.2f", key=f"fw_{item_choice}_{slab_beam_type}")
-            if "المسلحة" in item_choice:
-                rb_c1, rb_c2, rb_c3 = st.columns(3)
-                with rb_c1:
-                    rc_rebar_kg_m3 = st.number_input("نسبة التسليح (كغم/م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}")
-                with rb_c2:
-                    rc_rebar_dia = st.selectbox("قطر الشيش (ملم)", options=[10, 12, 16, 20, 25, 32], index=2, key=f"rc_dia_{item_choice}")
-                with rb_c3:
-                    rc_rebar_bar_len = st.number_input("طول الشيش (م)", min_value=6.0, max_value=18.0, value=12.0, step=1.0, key=f"rc_len_{item_choice}")
-
-        grade_short = concrete_grade.split("(")[0].strip()
-        spec_summary_ar = f"مقاومة {grade_short} | خلطة {custom_mix_ratio} ({c_kg_net:.0f} كغم سمنت صافي/م³)"
-        spec_summary_en = f"{grade_short} ({custom_mix_ratio})"
-
-    elif "الطابوق" in item_choice:
-        b_t1, b_t2 = st.columns(2)
-        with b_t1:
-            brick_type = st.selectbox("نوع الطابوق / البلوك", options=[
-                "طابوق عادي (24×11.5×7.5 سم)",
-                "طابوق جمهوري (24×11.5×7.5 سم)",
-                "ثرمستون (60×20×20 سم)",
-                "بلوك إسمنتي كبير (40×20×20 سم)"
-            ])
-        with b_t2:
-            brick_waste_pct = st.selectbox("نمط البناء ونسبة الهدر", options=[5, 10], format_func=lambda x: f"مستقيم (هدر {x}%)" if x==5 else f"قطري/مقصوص (هدر {x}%)")
-        b_t3, b_t4 = st.columns(2)
-        with b_t3:
-            masonry_floor_lvl = st.selectbox("مستوى الطابق (الدليل القياسي)", options=[
-                "طابق أرضي (0%)",
-                "طابق أول إلى ثالث (+2%)",
-                "طابق رابع فما فوق (+5%)"
-            ])
-        with b_t4:
-            openings_area = st.number_input("مساحة فتحات الأبواب والشبابيك للطرح (م²)", min_value=0.0, value=0.0, step=0.5)
-        spec_summary_ar = f"{brick_type.split('(')[0].strip()} | {masonry_floor_lvl.split('(')[0].strip()}"
-        spec_summary_en = "Masonry"
-
-    elif "حديد" in item_choice:
-        r_t1, r_t2 = st.columns(2)
-        with r_t1:
-            rebar_dia = st.selectbox("قطر شيش التسليح (ملم)", options=[10, 12, 16, 20, 25, 32], index=2)
-        with r_t2:
-            rebar_bar_len = st.number_input("طول الشيش القياسي (متر)", min_value=6.0, value=12.0, step=1.0)
-        spec_summary_ar = f"حديد تسليح قطر {rebar_dia} ملم (طول الشيش {rebar_bar_len:.0f} م)"
-        spec_summary_en = f"Dia {rebar_dia}mm"
-
-    elif "الإنهاء" in item_choice:
-        finishing_subtype = st.selectbox("نوع عمل الإنهاء القياسي", options=[
-            "اللبخ الجداري بالسمنت والرمل (سمك 2 سم - 20 م²/يوم)",
-            "البياض بالجص والبورك (سمك 2 سم - 18 م²/يوم)",
-            "الصبغ بالبنتلايت / الزيتي (40 م²/يوم)"
-        ], index=1)
-        f_t1, f_t2 = st.columns(2)
-        with f_t1:
-            paint_coats = st.selectbox("عدد أوجه الصبغ (في حال اختيار الصبغ)", options=[1, 2, 3], index=1)
-        with f_t2:
-            openings_area = st.number_input("مساحة الفتحات للطرح (م²)", min_value=0.0, value=0.0, step=0.5)
-        spec_summary_ar = finishing_subtype.split("(")[0].strip()
-        spec_summary_en = "Finishing"
-
-    elif "الترابية" in item_choice:
-        earthwork_subtype = st.selectbox("نوع العمل الترابي القياسي", options=[
-            "دفن وحدل ميكانيكي بالتراب النظيف / السبيس (160 م³/يوم)",
-            "حفريات ترابية للأسس مع التعديل (40 م³/يوم)"
-        ])
-        spec_summary_ar = earthwork_subtype.split("(")[0].strip()
-        spec_summary_en = "Earthworks"
-    else:
-        spec_summary_ar = "مواصفات الدليل القياسي العراقي"
-        spec_summary_en = "Standard"
-
-    d1, d2 = st.columns(2)
-    with d1:
-        count_num = st.number_input("العدد (Count)", min_value=1, value=1, step=1)
-        length_m = st.number_input("الطول (متر)", min_value=0.1, value=30.0, step=1.0)
-    with d2:
-        width_m = st.number_input("العرض / الارتفاع (متر)", min_value=0.1, value=20.0, step=1.0)
-        thickness_cm = st.number_input("السمك (سم)", min_value=0.5, value=10.0, step=1.0)
-
-with col2:
-    st.header("3️⃣ التسعير القياسي وتحليل المواد والكادر")
-    
-    row_m = timeline_df[(timeline_df['Year'] == selected_year) & (timeline_df['Month'] == selected_month)].iloc[0]
-    gov_row = gov_df[gov_df['Governorate'] == selected_gov].iloc[0]
-
-    t_factor = float(gov_row["Transport_Factor"]) if apply_regional_transport else 1.00
-    o_factor = origin_multipliers[origin_choice]
-
-    p_cement_ord = float(row_m["Cement_Ord_Ton"]) * t_factor * (1.0 if "عراقي" in origin_choice else 1.08)
-    p_cement_res = float(row_m["Cement_Res_Ton"]) * t_factor * (1.0 if "عراقي" in origin_choice else 1.25)
-    p_sand       = float(row_m["Sand_m3"]) * t_factor
-    p_gravel     = float(row_m["Gravel_m3"]) * t_factor
-    p_brick_ord  = float(row_m["Brick_Ord_1000"]) * t_factor
-    p_brick_rep  = float(row_m["Brick_Rep_1000"]) * t_factor
-    p_thermo     = float(row_m["Thermostone_1000"]) * t_factor * o_factor
-    p_block      = float(row_m["Block_1000"]) * t_factor
-    p_rebar      = float(row_m["Rebar_Ton"]) * t_factor * (1.0 if "عراقي" in origin_choice else 1.06)
-    p_gypsum     = float(row_m["Gypsum_Ton"]) * t_factor
-    p_ceramic    = float(row_m["Ceramic_m2"]) * o_factor
-    p_marble     = float(row_m["Marble_m2"]) * o_factor
-    p_asphalt    = float(row_m["Asphalt_Ton"]) * t_factor
-    p_paint      = float(row_m["Paint_Liter"]) * o_factor
-    p_wood       = float(row_m["Wood_m3"]) * o_factor
-
-    years_diff = selected_year - 2026
-    wage_inflation = (1.025 ** years_diff)
-    w_skilled   = float(gov_row["Skilled"]) * wage_inflation
-    w_semi      = float(gov_row["Semi_Skilled"]) * wage_inflation
-    w_unskilled = float(gov_row["Unskilled"]) * wage_inflation
-    w_engineer  = float(gov_row["Engineer"]) * wage_inflation
-    w_admin     = float(gov_row["Admin"]) * wage_inflation
-    w_guard     = float(gov_row["Guard"]) * wage_inflation
-
-    status_badge = "🟢 نشرة رسمية معتمدة (وزارة التخطيط 2026)" if selected_year == 2026 else f"🔮 تنبؤ محرك Ridge لسنة {selected_year}"
-    st.caption(f"المصدر: **{status_badge}** | المحافظة: **{selected_gov}** | معامل النقل: **{t_factor:.2f}**")
-
-    gross_area_m2 = count_num * length_m * width_m
-    net_area_m2 = max(0.1, gross_area_m2 - openings_area)
-    vol_m3 = net_area_m2 * (thickness_cm / 100.0)
-
-    # بطاقات الأسعار والكميات القياسية (تظهر بطاقة كمية حديد التسليح مع سعره الرسمي د/طن و د/كغم عند اختيار أي فقرة مسلحة أو حديد)
-    has_rebar_item = ("المسلحة" in item_choice) or ("حديد" in item_choice)
-    if has_rebar_item:
-        if "حديد" in item_choice:
-            _kg_per_m_preview = (rebar_dia ** 2) / 162.0
-            _tot_ton_preview = ((count_num * length_m * _kg_per_m_preview) / 1000.0) * 1.05
-            _tot_bars_preview = math.ceil(((count_num * length_m) * 1.05) / rebar_bar_len)
-            _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | {_tot_bars_preview} شيش ({rebar_dia} ملم)"
-        else:
-            _tot_ton_preview = ((vol_m3 * rc_rebar_kg_m3) / 1000.0) * 1.05
-            _kg_per_m_rc = (rc_rebar_dia ** 2) / 162.0
-            _tot_bars_preview = math.ceil((_tot_ton_preview * 1000.0) / (_kg_per_m_rc * rc_rebar_bar_len))
-            _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | ~{_tot_bars_preview} شيش ({rc_rebar_dia} ملم)"
-
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
-        m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
-        m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
-        m4.metric(f"حديد التسليح ({p_rebar:,.0f} د/طن)", f"{_tot_ton_preview:.3f} طن", _rebar_delta_txt)
-    else:
-        m1, m2, m3 = st.columns(3)
-        m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
-        m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
-        m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
-
-    unit_label = "م³"
-    final_qty = vol_m3
-    mat_cost = 0.0
-    labor_cost = 0.0
-    base_crew_days = 1
-    materials_breakdown = []
-    trucks_info = []
-    labor_rows_detailed = []
-    selected_brick_1000 = p_brick_ord
-    is_concrete_item = False
-
-    if "خرسانة" in item_choice or "الأسس" in item_choice or "الأعمدة" in item_choice or "السقوف" in item_choice:
-        is_concrete_item = True
-        unit_label = "م³"
-        final_qty = vol_m3
-
-        floor_mult = 1.15 if ("السقوف" in item_choice and "جسور" not in slab_beam_type and upper_floor_slab) else 1.0
-
-        tot_cement_ton = (final_qty * c_kg_net / 1000.0) * 1.05
-        tot_sand_m3    = (final_qty * s_m3_net) * 1.08
-        tot_gravel_m3  = (final_qty * g_m3_net) * 1.08
-
-        fw_area_m2  = final_qty * fw_ratio
-        tot_wood_m3 = (fw_area_m2 * 0.025) / fw_reuse
-
-        fw_days   = max(1, math.ceil((fw_area_m2 / fw_prod) * floor_mult)) if fw_area_m2 > 0 else 0
-        pour_days = max(1, math.ceil(final_qty / 160.0))
-        base_crew_days = max(1, fw_days + pour_days)
-
-        equip_daily_rate = 65000.0
-        equip_total_cost = base_crew_days * equip_daily_rate
-
-        mat_cost = (tot_cement_ton * p_cement_res) + (tot_sand_m3 * p_sand) + (tot_gravel_m3 * p_gravel) + (tot_wood_m3 * p_wood) + equip_total_cost
-
-        crew_days = max(1, math.ceil(base_crew_days / num_crews))
-        fw_d_eff = max(1, math.ceil(fw_days / num_crews)) if fw_days > 0 else 0
-        pour_d_eff = max(1, math.ceil(pour_days / num_crews))
-
-        # العامل الماهر (نجار قالب + خلفة صب)
-        sk_std = (fw_d_eff * 1 * num_crews) + (pour_d_eff * 1 * num_crews)
-        sk_adj = crew_days * extra_skilled
-        sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else max(0, sk_std + sk_adj)
-        if custom_skilled_days > 0:
-            sk_label = "عامل ماهر (نجار قالب + خلفة صب — تحديد يدوي للأيام)"
-        else:
-            sk_parts = []
-            if fw_d_eff > 0:
-                sk_parts.append(f"نجار قالب: {1 * num_crews} × {fw_d_eff} يوم")
-            sk_parts.append(f"خلفة صب: {1 * num_crews} × {pour_d_eff} يوم")
-            if extra_skilled != 0:
-                sk_parts.append(f"تعديل: {extra_skilled:+d} × {crew_days} يوم")
-            sk_label = f"عامل ماهر ({' + '.join(sk_parts)})"
-        labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
-
-        # العامل شبه الماهر (مشغّل هزاز/مضخة)
-        semi_std = pour_d_eff * 1 * num_crews
-        semi_tot = int(custom_semi_days) if custom_semi_days > 0 else semi_std
-        if custom_semi_days > 0:
-            semi_label = "عامل شبه ماهر (مشغّل هزاز/مضخة — تحديد يدوي للأيام)"
-        else:
-            semi_label = f"عامل شبه ماهر (مشغّل هزاز/مضخة: {1 * num_crews} × {pour_d_eff} يوم)"
-        labor_rows_detailed.append((semi_label, semi_tot, w_semi))
-
-        # العامل غير الماهر (قالب + صب)
-        un_std = (fw_d_eff * fw_unskilled_per_crew * num_crews) + (pour_d_eff * 5 * num_crews)
-        un_adj = crew_days * extra_unskilled
-        un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else max(0, un_std + un_adj)
-        if custom_unskilled_days > 0:
-            un_label = "عامل غير ماهر (قالب + صب — تحديد يدوي للأيام)"
-        else:
-            un_parts = []
-            if fw_d_eff > 0:
-                un_parts.append(f"قالب: {fw_unskilled_per_crew * num_crews} عمال × {fw_d_eff} يوم")
-            un_parts.append(f"صب: {5 * num_crews} عمال × {pour_d_eff} يوم")
-            if extra_unskilled != 0:
-                un_parts.append(f"تعديل: {extra_unskilled:+d} × {crew_days} يوم")
-            un_label = f"عامل غير ماهر ({' + '.join(un_parts)})"
-        labor_rows_detailed.append((un_label, un_tot, w_unskilled))
-
-        materials_breakdown = [
-            f"المقاومة ونسبة الخلط المعتمدة: **{spec_summary_ar}**",
-            f"السمنت المقاوم (صافي {c_kg_net:.0f} كغم/م³ + هدر 5% = {c_kg_net*1.05:.1f} كغم/م³): **{tot_cement_ton:.2f} طن** ({math.ceil(tot_cement_ton*20)} كيس)",
-            f"الرمل المغسول (صافي {s_m3_net:.2f} م³/م³ + هدر 8%): **{tot_sand_m3:.2f} م³**",
-            f"الحصى المدرج (صافي {g_m3_net:.2f} م³/م³ + هدر 8%): **{tot_gravel_m3:.2f} م³**",
-            f"القالب الخشبي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³) + آليات الخلط والضخ والهزاز ({base_crew_days} يوم): **{(tot_wood_m3 * p_wood) + equip_total_cost:,.0f} د.ع**"
-        ]
-        if "المسلحة" in item_choice:
-            est_rebar_ton = ((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05
-            est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((rc_rebar_dia ** 2) / 162.0) * rc_rebar_bar_len))
-            materials_breakdown.append(
-                f"كمية حديد التسليح القياسية ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5%): **{est_rebar_ton:.3f} طن** (~**{est_rebar_bars} شيش** قطر {rc_rebar_dia} ملم × {rc_rebar_bar_len:.0f} م) | سعر النشرة: **{p_rebar:,.0f} د/طن** ({p_rebar/1000:,.0f} د/كغم)"
-            )
-        trucks_info = [
-            f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**",
-            f"قلاب حصى (سعة 16 م³): **{math.ceil(tot_gravel_m3 / 16.0)} سيارة**"
-        ]
-
-    else:
-        skilled_role_txt = "بنّاء"
-        skilled_per_crew = 1
-        unskilled_per_crew = 3
-
-        if "الطابوق" in item_choice:
-            floor_mult = 1.02 if "أول إلى ثالث" in masonry_floor_lvl else (1.05 if "رابع" in masonry_floor_lvl else 1.00)
-
-            if thickness_cm >= 20:
-                unit_label = "م³"
-                final_qty = vol_m3
-                if "طابوق" in brick_type:
-                    bricks_per_unit = 441.0
-                    cement_per_unit_ton = 0.0945
-                    sand_per_unit_m3 = 0.248
-                    prod_rate = 3.5 / floor_mult
-                    unskilled_per_crew = 5
-                elif "ثرمستون" in brick_type:
-                    bricks_per_unit = 41.67
-                    cement_per_unit_ton = 0.045
-                    sand_per_unit_m3 = 0.120
-                    prod_rate = 4.5 / floor_mult
-                    unskilled_per_crew = 3
-                else:
-                    bricks_per_unit = 62.5
-                    cement_per_unit_ton = 0.065
-                    sand_per_unit_m3 = 0.180
-                    prod_rate = 4.5 / floor_mult
-                    unskilled_per_crew = 4
-            else:
-                unit_label = "م²"
-                final_qty = net_area_m2
-                if "طابوق" in brick_type:
-                    bricks_per_unit = 55.0
-                    cement_per_unit_ton = 0.012
-                    sand_per_unit_m3 = 0.0315
-                    prod_rate = 15.0 / floor_mult
-                    unskilled_per_crew = 3
-                elif "ثرمستون" in brick_type:
-                    bricks_per_unit = 8.33
-                    cement_per_unit_ton = 0.008
-                    sand_per_unit_m3 = 0.020
-                    prod_rate = 18.0 / floor_mult
-                    unskilled_per_crew = 2
-                else:
-                    bricks_per_unit = 12.5
-                    cement_per_unit_ton = 0.010
-                    sand_per_unit_m3 = 0.028
-                    prod_rate = 16.0 / floor_mult
-                    unskilled_per_crew = 2
-
-            waste_mult = 1.0 + (brick_waste_pct / 100.0)
-            tot_bricks = math.ceil(final_qty * bricks_per_unit * waste_mult)
-            tot_cement_ton = (final_qty * cement_per_unit_ton) * 1.05
-            tot_sand_m3 = (final_qty * sand_per_unit_m3) * 1.08
-
-            base_crew_days = max(1, math.ceil(final_qty / prod_rate))
-            scaff_water_cost = base_crew_days * 15000.0
-
-            if "عادي" in brick_type:
-                selected_brick_1000 = p_brick_ord
-                truck_cap = 4000
-            elif "جمهوري" in brick_type:
-                selected_brick_1000 = p_brick_rep
-                truck_cap = 4000
-            elif "ثرمستون" in brick_type:
-                selected_brick_1000 = p_thermo
-                truck_cap = 1500
-            else:
-                selected_brick_1000 = p_block
-                truck_cap = 1200
-
-            b_unit_price = selected_brick_1000 / 1000.0
-            mat_cost = (tot_bricks * b_unit_price) + (tot_cement_ton * p_cement_ord) + (tot_sand_m3 * p_sand) + scaff_water_cost
-            skilled_role_txt = "بنّاء"
-            skilled_per_crew = 1
-
-            num_brick_trucks = math.ceil(tot_bricks / truck_cap)
-            materials_breakdown = [
-                f"عدد الطابوق/البلوك (مع هدر {brick_waste_pct}%): **{tot_bricks:,} قطعة**",
-                f"السمنت العادي (مع هدر 5%): **{tot_cement_ton:.3f} طن**",
-                f"الرمل الأسود (مع هدر 8%): **{tot_sand_m3:.3f} م³**",
-                f"السقالات والماء ({base_crew_days} يوم): **{scaff_water_cost:,.0f} د.ع**"
-            ]
-            trucks_info = [
-                f"سيارة نقل طابوق (سعة {truck_cap:,}): **{num_brick_trucks} سيارة**",
-                f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**"
-            ]
+            with b_t2:
+                brick_waste_pct = st.selectbox("نمط البناء ونسبة الهدر", options=[5, 10], format_func=lambda x: f"مستقيم (هدر {x}%)" if x==5 else f"قطري/مقصوص (هدر {x}%)")
+            b_t3, b_t4 = st.columns(2)
+            with b_t3:
+                masonry_floor_lvl = st.selectbox("مستوى الطابق (الدليل القياسي)", options=[
+                    "طابق أرضي (0%)",
+                    "طابق أول إلى ثالث (+2%)",
+                    "طابق رابع فما فوق (+5%)"
+                ])
+            with b_t4:
+                openings_area = st.number_input("مساحة فتحات الأبواب والشبابيك للطرح (م²)", min_value=0.0, value=0.0, step=0.5)
+            spec_summary_ar = f"{brick_type.split('(')[0].strip()} | {masonry_floor_lvl.split('(')[0].strip()}"
+            spec_summary_en = "Masonry"
 
         elif "حديد" in item_choice:
-            unit_label = "طن"
-            kg_per_m = (rebar_dia ** 2) / 162.0
-            total_linear_m = count_num * length_m
-            net_ton = (total_linear_m * kg_per_m) / 1000.0
-            tot_ton_with_waste = net_ton * 1.05
-            final_qty = round(tot_ton_with_waste, 3)
-            total_bars_needed = math.ceil((total_linear_m * 1.05) / rebar_bar_len)
-            binding_wire_kg = tot_ton_with_waste * 11.0
-            binding_wire_cost = binding_wire_kg * 2000.0
-
-            mat_cost = (tot_ton_with_waste * p_rebar) + binding_wire_cost
-            base_crew_days = max(1, math.ceil(tot_ton_with_waste / 0.5))
-            skilled_role_txt = "حداد"
-            skilled_per_crew = 1
-            unskilled_per_crew = 4
-
-            materials_breakdown = [
-                f"الوزن الكلي للحديد (مع هدر 5%): **{tot_ton_with_waste:.3f} طن** (سعر النشرة: **{p_rebar:,.0f} د/طن** | **{p_rebar/1000:,.0f} د/كغم**)",
-                f"عدد الأشياش (قطر {rebar_dia} ملم × {rebar_bar_len} م): **{total_bars_needed} شيش**",
-                f"سيم التربيط القياسي ({binding_wire_kg:.1f} كغم): **{binding_wire_cost:,.0f} د.ع**"
-            ]
-            trucks_info = [f"تريلة نقل حديد (سعة 25 طن): **{math.ceil(tot_ton_with_waste / 25.0)} سيارة**"]
-
-        elif "الطرق" in item_choice:
-            unit_label = "م²"
-            final_qty = net_area_m2
-            asphalt_ton = vol_m3 * 2.35 * 1.03
-            base_crew_days = max(1, math.ceil(final_qty / 200.0))
-            paver_roller_cost = base_crew_days * 180000.0
-            mat_cost = (asphalt_ton * p_asphalt) + paver_roller_cost
-            skilled_role_txt = "مشغّل فارشة/حادلة"
-            skilled_per_crew = 2
-            unskilled_per_crew = 4
-
-            materials_breakdown = [
-                f"الكونكريت الأسفلتي (كثافة 2.35 طن/م³ + هدر 3%): **{asphalt_ton:.2f} طن** ({vol_m3:.2f} م³)",
-                f"آليات الفرش والحدل والرابط القيري ({base_crew_days} يوم): **{paver_roller_cost:,.0f} د.ع**"
-            ]
-            trucks_info = [f"قلاب أسفلت (سعة 20 طن): **{math.ceil(asphalt_ton / 20.0)} سيارة**"]
+            r_t1, r_t2 = st.columns(2)
+            with r_t1:
+                rebar_dia = st.selectbox("قطر شيش التسليح (ملم)", options=[10, 12, 16, 20, 25, 32], index=2)
+            with r_t2:
+                rebar_bar_len = st.number_input("طول الشيش القياسي (متر)", min_value=6.0, value=12.0, step=1.0)
+            spec_summary_ar = f"حديد تسليح قطر {rebar_dia} ملم (طول الشيش {rebar_bar_len:.0f} م)"
+            spec_summary_en = f"Dia {rebar_dia}mm"
 
         elif "الإنهاء" in item_choice:
-            unit_label = "م²"
-            final_qty = net_area_m2
-            if "اللبخ" in finishing_subtype:
-                cem_ton = final_qty * 0.009 * 1.05
-                sand_m3 = final_qty * 0.025 * 1.08
-                base_crew_days = max(1, math.ceil(final_qty / 20.0))
-                scaff_cost = base_crew_days * 12000.0
-                mat_cost = (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + scaff_cost
-                skilled_role_txt = "خلفة لبّاخ"
-                skilled_per_crew = 1
-                unskilled_per_crew = 2
-                materials_breakdown = [
-                    f"السمنت العادي للبخ (مع هدر 5%): **{cem_ton:.2f} طن**",
-                    f"الرمل الأسود المنخول (مع هدر 8%): **{sand_m3:.2f} م³**",
-                    f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
-                ]
-                trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
-            elif "البياض" in finishing_subtype:
-                gypsum_ton = (final_qty * 0.025) * 1.08
-                base_crew_days = max(1, math.ceil(final_qty / 18.0))
-                scaff_cost = base_crew_days * 12000.0
-                mat_cost = (gypsum_ton * p_gypsum) + scaff_cost
-                skilled_role_txt = "خلفة بيّاض"
-                skilled_per_crew = 1
-                unskilled_per_crew = 2
-                materials_breakdown = [
-                    f"الجص والبورك للبياض (سمك 2 سم + هدر 8%): **{gypsum_ton:.2f} طن**",
-                    f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
-                ]
-                trucks_info = ["نقل جص وبورك (سيارة حمل متوسطة): **1 سيارة**"]
-            else:
-                paint_liters = math.ceil((final_qty * paint_coats * 0.13) * 1.05)
-                base_crew_days = max(1, math.ceil(final_qty / 40.0))
-                scaff_cost = base_crew_days * 10000.0
-                mat_cost = (paint_liters * p_paint) + scaff_cost
-                skilled_role_txt = "خلفة صبّاغ"
-                skilled_per_crew = 1
-                unskilled_per_crew = 1
-                materials_breakdown = [
-                    f"الأصباغ ({paint_coats} وجه + هدر 5%): **{paint_liters} لتر**",
-                    f"المعجون والسنفرة والسقالات ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
-                ]
-                trucks_info = ["نقل أصباغ ومواد إنهاء: **1 سيارة**"]
+            finishing_subtype = st.selectbox("نوع عمل الإنهاء القياسي", options=[
+                "اللبخ الجداري بالسمنت والرمل (سمك 2 سم - 20 م²/يوم)",
+                "البياض بالجص والبورك (سمك 2 سم - 18 م²/يوم)",
+                "الصبغ بالبنتلايت / الزيتي (40 م²/يوم)"
+            ], index=1)
+            f_t1, f_t2 = st.columns(2)
+            with f_t1:
+                paint_coats = st.selectbox("عدد أوجه الصبغ (في حال اختيار الصبغ)", options=[1, 2, 3], index=1)
+            with f_t2:
+                openings_area = st.number_input("مساحة الفتحات للطرح (م²)", min_value=0.0, value=0.0, step=0.5)
+            spec_summary_ar = finishing_subtype.split("(")[0].strip()
+            spec_summary_en = "Finishing"
 
-        elif "الأرضيات" in item_choice:
-            unit_label = "م²"
-            final_qty = net_area_m2
-            tile_area_with_waste = final_qty * 1.08
-            cem_ton = final_qty * 0.018 * 1.05
-            sand_m3 = final_qty * 0.060 * 1.08
-            base_crew_days = max(1, math.ceil(final_qty / 12.0))
-            grout_water_cost = base_crew_days * 10000.0
-            mat_cost = (tile_area_with_waste * p_ceramic) + (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + grout_water_cost
-            skilled_role_txt = "خلفة مبلّط"
+        elif "الترابية" in item_choice:
+            earthwork_subtype = st.selectbox("نوع العمل الترابي القياسي", options=[
+                "دفن وحدل ميكانيكي بالتراب النظيف / السبيس (160 م³/يوم)",
+                "حفريات ترابية للأسس مع التعديل (40 م³/يوم)"
+            ])
+            spec_summary_ar = earthwork_subtype.split("(")[0].strip()
+            spec_summary_en = "Earthworks"
+        else:
+            spec_summary_ar = "مواصفات الدليل القياسي العراقي"
+            spec_summary_en = "Standard"
+
+        d1, d2 = st.columns(2)
+        with d1:
+            count_num = st.number_input("العدد (Count)", min_value=1, value=1, step=1)
+            length_m = st.number_input("الطول (متر)", min_value=0.1, value=30.0, step=1.0)
+        with d2:
+            width_m = st.number_input("العرض / الارتفاع (متر)", min_value=0.1, value=20.0, step=1.0)
+            thickness_cm = st.number_input("السمك (سم)", min_value=0.5, value=10.0, step=1.0)
+
+    with col2:
+        st.header("3️⃣ التسعير القياسي وتحليل المواد والكادر")
+        
+        row_m = timeline_df[(timeline_df['Year'] == selected_year) & (timeline_df['Month'] == selected_month)].iloc[0]
+        gov_row = gov_df[gov_df['Governorate'] == selected_gov].iloc[0]
+
+        t_factor = float(gov_row["Transport_Factor"]) if apply_regional_transport else 1.00
+        o_factor = origin_multipliers[origin_choice]
+
+        p_cement_ord = float(row_m["Cement_Ord_Ton"]) * t_factor * (1.0 if "عراقي" in origin_choice else 1.08)
+        p_cement_res = float(row_m["Cement_Res_Ton"]) * t_factor * (1.0 if "عراقي" in origin_choice else 1.25)
+        p_sand       = float(row_m["Sand_m3"]) * t_factor
+        p_gravel     = float(row_m["Gravel_m3"]) * t_factor
+        p_brick_ord  = float(row_m["Brick_Ord_1000"]) * t_factor
+        p_brick_rep  = float(row_m["Brick_Rep_1000"]) * t_factor
+        p_thermo     = float(row_m["Thermostone_1000"]) * t_factor * o_factor
+        p_block      = float(row_m["Block_1000"]) * t_factor
+        p_rebar      = float(row_m["Rebar_Ton"]) * t_factor * (1.0 if "عراقي" in origin_choice else 1.06)
+        p_gypsum     = float(row_m["Gypsum_Ton"]) * t_factor
+        p_ceramic    = float(row_m["Ceramic_m2"]) * o_factor
+        p_marble     = float(row_m["Marble_m2"]) * o_factor
+        p_asphalt    = float(row_m["Asphalt_Ton"]) * t_factor
+        p_paint      = float(row_m["Paint_Liter"]) * o_factor
+        p_wood       = float(row_m["Wood_m3"]) * o_factor
+
+        years_diff = selected_year - 2026
+        wage_inflation = (1.025 ** years_diff)
+        w_skilled   = float(gov_row["Skilled"]) * wage_inflation
+        w_semi      = float(gov_row["Semi_Skilled"]) * wage_inflation
+        w_unskilled = float(gov_row["Unskilled"]) * wage_inflation
+        w_engineer  = float(gov_row["Engineer"]) * wage_inflation
+        w_admin     = float(gov_row["Admin"]) * wage_inflation
+        w_guard     = float(gov_row["Guard"]) * wage_inflation
+
+        status_badge = "🟢 نشرة رسمية معتمدة (وزارة التخطيط 2026)" if selected_year == 2026 else f"🔮 تنبؤ محرك Ridge لسنة {selected_year}"
+        st.caption(f"المصدر: **{status_badge}** | المحافظة: **{selected_gov}** | معامل النقل: **{t_factor:.2f}**")
+
+        gross_area_m2 = count_num * length_m * width_m
+        net_area_m2 = max(0.1, gross_area_m2 - openings_area)
+        vol_m3 = net_area_m2 * (thickness_cm / 100.0)
+
+        # بطاقات الأسعار والكميات القياسية (تظهر بطاقة كمية حديد التسليح مع سعره الرسمي د/طن و د/كغم عند اختيار أي فقرة مسلحة أو حديد)
+        has_rebar_item = ("المسلحة" in item_choice) or ("حديد" in item_choice)
+        if has_rebar_item:
+            if "حديد" in item_choice:
+                _kg_per_m_preview = (rebar_dia ** 2) / 162.0
+                _tot_ton_preview = ((count_num * length_m * _kg_per_m_preview) / 1000.0) * 1.05
+                _tot_bars_preview = math.ceil(((count_num * length_m) * 1.05) / rebar_bar_len)
+                _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | {_tot_bars_preview} شيش ({rebar_dia} ملم)"
+            else:
+                _tot_ton_preview = ((vol_m3 * rc_rebar_kg_m3) / 1000.0) * 1.05
+                _kg_per_m_rc = (rc_rebar_dia ** 2) / 162.0
+                _tot_bars_preview = math.ceil((_tot_ton_preview * 1000.0) / (_kg_per_m_rc * rc_rebar_bar_len))
+                _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | ~{_tot_bars_preview} شيش ({rc_rebar_dia} ملم)"
+
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
+            m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
+            m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
+            m4.metric(f"حديد التسليح ({p_rebar:,.0f} د/طن)", f"{_tot_ton_preview:.3f} طن", _rebar_delta_txt)
+        else:
+            m1, m2, m3 = st.columns(3)
+            m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
+            m2.metric("الرمل الأسود", f"{p_sand:,.0f} د/م³")
+            m3.metric("الحصى العادي", f"{p_gravel:,.0f} د/م³")
+
+        unit_label = "م³"
+        final_qty = vol_m3
+        mat_cost = 0.0
+        labor_cost = 0.0
+        base_crew_days = 1
+        materials_breakdown = []
+        trucks_info = []
+        labor_rows_detailed = []
+        selected_brick_1000 = p_brick_ord
+        is_concrete_item = False
+
+        if "خرسانة" in item_choice or "الأسس" in item_choice or "الأعمدة" in item_choice or "السقوف" in item_choice:
+            is_concrete_item = True
+            unit_label = "م³"
+            final_qty = vol_m3
+
+            floor_mult = 1.15 if ("السقوف" in item_choice and "جسور" not in slab_beam_type and upper_floor_slab) else 1.0
+
+            tot_cement_ton = (final_qty * c_kg_net / 1000.0) * 1.05
+            tot_sand_m3    = (final_qty * s_m3_net) * 1.08
+            tot_gravel_m3  = (final_qty * g_m3_net) * 1.08
+
+            fw_area_m2  = final_qty * fw_ratio
+            tot_wood_m3 = (fw_area_m2 * 0.025) / fw_reuse
+
+            fw_days   = max(1, math.ceil((fw_area_m2 / fw_prod) * floor_mult)) if fw_area_m2 > 0 else 0
+            pour_days = max(1, math.ceil(final_qty / 160.0))
+            base_crew_days = max(1, fw_days + pour_days)
+
+            equip_daily_rate = 65000.0
+            equip_total_cost = base_crew_days * equip_daily_rate
+
+            mat_cost = (tot_cement_ton * p_cement_res) + (tot_sand_m3 * p_sand) + (tot_gravel_m3 * p_gravel) + (tot_wood_m3 * p_wood) + equip_total_cost
+
+            crew_days = max(1, math.ceil(base_crew_days / num_crews))
+            fw_d_eff = max(1, math.ceil(fw_days / num_crews)) if fw_days > 0 else 0
+            pour_d_eff = max(1, math.ceil(pour_days / num_crews))
+
+            # العامل الماهر (نجار قالب + خلفة صب)
+            sk_std = (fw_d_eff * 1 * num_crews) + (pour_d_eff * 1 * num_crews)
+            sk_adj = crew_days * extra_skilled
+            sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else max(0, sk_std + sk_adj)
+            if custom_skilled_days > 0:
+                sk_label = "عامل ماهر (نجار قالب + خلفة صب — تحديد يدوي للأيام)"
+            else:
+                sk_parts = []
+                if fw_d_eff > 0:
+                    sk_parts.append(f"نجار قالب: {1 * num_crews} × {fw_d_eff} يوم")
+                sk_parts.append(f"خلفة صب: {1 * num_crews} × {pour_d_eff} يوم")
+                if extra_skilled != 0:
+                    sk_parts.append(f"تعديل: {extra_skilled:+d} × {crew_days} يوم")
+                sk_label = f"عامل ماهر ({' + '.join(sk_parts)})"
+            labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
+
+            # العامل شبه الماهر (مشغّل هزاز/مضخة)
+            semi_std = pour_d_eff * 1 * num_crews
+            semi_tot = int(custom_semi_days) if custom_semi_days > 0 else semi_std
+            if custom_semi_days > 0:
+                semi_label = "عامل شبه ماهر (مشغّل هزاز/مضخة — تحديد يدوي للأيام)"
+            else:
+                semi_label = f"عامل شبه ماهر (مشغّل هزاز/مضخة: {1 * num_crews} × {pour_d_eff} يوم)"
+            labor_rows_detailed.append((semi_label, semi_tot, w_semi))
+
+            # العامل غير الماهر (قالب + صب)
+            un_std = (fw_d_eff * fw_unskilled_per_crew * num_crews) + (pour_d_eff * 5 * num_crews)
+            un_adj = crew_days * extra_unskilled
+            un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else max(0, un_std + un_adj)
+            if custom_unskilled_days > 0:
+                un_label = "عامل غير ماهر (قالب + صب — تحديد يدوي للأيام)"
+            else:
+                un_parts = []
+                if fw_d_eff > 0:
+                    un_parts.append(f"قالب: {fw_unskilled_per_crew * num_crews} عمال × {fw_d_eff} يوم")
+                un_parts.append(f"صب: {5 * num_crews} عمال × {pour_d_eff} يوم")
+                if extra_unskilled != 0:
+                    un_parts.append(f"تعديل: {extra_unskilled:+d} × {crew_days} يوم")
+                un_label = f"عامل غير ماهر ({' + '.join(un_parts)})"
+            labor_rows_detailed.append((un_label, un_tot, w_unskilled))
+
+            materials_breakdown = [
+                f"المقاومة ونسبة الخلط المعتمدة: **{spec_summary_ar}**",
+                f"السمنت المقاوم (صافي {c_kg_net:.0f} كغم/م³ + هدر 5% = {c_kg_net*1.05:.1f} كغم/م³): **{tot_cement_ton:.2f} طن** ({math.ceil(tot_cement_ton*20)} كيس)",
+                f"الرمل المغسول (صافي {s_m3_net:.2f} م³/م³ + هدر 8%): **{tot_sand_m3:.2f} م³**",
+                f"الحصى المدرج (صافي {g_m3_net:.2f} م³/م³ + هدر 8%): **{tot_gravel_m3:.2f} م³**",
+                f"القالب الخشبي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³) + آليات الخلط والضخ والهزاز ({base_crew_days} يوم): **{(tot_wood_m3 * p_wood) + equip_total_cost:,.0f} د.ع**"
+            ]
+            if "المسلحة" in item_choice:
+                est_rebar_ton = ((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05
+                est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((rc_rebar_dia ** 2) / 162.0) * rc_rebar_bar_len))
+                materials_breakdown.append(
+                    f"كمية حديد التسليح القياسية ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5%): **{est_rebar_ton:.3f} طن** (~**{est_rebar_bars} شيش** قطر {rc_rebar_dia} ملم × {rc_rebar_bar_len:.0f} م) | سعر النشرة: **{p_rebar:,.0f} د/طن** ({p_rebar/1000:,.0f} د/كغم)"
+                )
+            trucks_info = [
+                f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**",
+                f"قلاب حصى (سعة 16 م³): **{math.ceil(tot_gravel_m3 / 16.0)} سيارة**"
+            ]
+
+        else:
+            skilled_role_txt = "بنّاء"
             skilled_per_crew = 1
             unskilled_per_crew = 3
 
-            materials_breakdown = [
-                f"السيراميك/الكاشي (مع هدر 8%): **{tile_area_with_waste:.2f} م²**",
-                f"السمنت العادي: **{cem_ton:.2f} طن** | الرمل: **{sand_m3:.2f} م³**"
-            ]
-            trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
+            if "الطابوق" in item_choice:
+                floor_mult = 1.02 if "أول إلى ثالث" in masonry_floor_lvl else (1.05 if "رابع" in masonry_floor_lvl else 1.00)
 
-        else:
-            unit_label = "م³"
-            final_qty = vol_m3
-            if "دفن" in earthwork_subtype:
-                loose_soil_m3 = final_qty * 1.20
-                base_crew_days = max(1, math.ceil(final_qty / 160.0))
-                compactor_cost = base_crew_days * 75000.0
-                mat_cost = (loose_soil_m3 * (p_sand * 0.70)) + compactor_cost
-                skilled_role_txt = "سائق آلية"
-                skilled_per_crew = 0
-                unskilled_per_crew = 3
+                if thickness_cm >= 20:
+                    unit_label = "م³"
+                    final_qty = vol_m3
+                    if "طابوق" in brick_type:
+                        bricks_per_unit = 441.0
+                        cement_per_unit_ton = 0.0945
+                        sand_per_unit_m3 = 0.248
+                        prod_rate = 3.5 / floor_mult
+                        unskilled_per_crew = 5
+                    elif "ثرمستون" in brick_type:
+                        bricks_per_unit = 41.67
+                        cement_per_unit_ton = 0.045
+                        sand_per_unit_m3 = 0.120
+                        prod_rate = 4.5 / floor_mult
+                        unskilled_per_crew = 3
+                    else:
+                        bricks_per_unit = 62.5
+                        cement_per_unit_ton = 0.065
+                        sand_per_unit_m3 = 0.180
+                        prod_rate = 4.5 / floor_mult
+                        unskilled_per_crew = 4
+                else:
+                    unit_label = "م²"
+                    final_qty = net_area_m2
+                    if "طابوق" in brick_type:
+                        bricks_per_unit = 55.0
+                        cement_per_unit_ton = 0.012
+                        sand_per_unit_m3 = 0.0315
+                        prod_rate = 15.0 / floor_mult
+                        unskilled_per_crew = 3
+                    elif "ثرمستون" in brick_type:
+                        bricks_per_unit = 8.33
+                        cement_per_unit_ton = 0.008
+                        sand_per_unit_m3 = 0.020
+                        prod_rate = 18.0 / floor_mult
+                        unskilled_per_crew = 2
+                    else:
+                        bricks_per_unit = 12.5
+                        cement_per_unit_ton = 0.010
+                        sand_per_unit_m3 = 0.028
+                        prod_rate = 16.0 / floor_mult
+                        unskilled_per_crew = 2
+
+                waste_mult = 1.0 + (brick_waste_pct / 100.0)
+                tot_bricks = math.ceil(final_qty * bricks_per_unit * waste_mult)
+                tot_cement_ton = (final_qty * cement_per_unit_ton) * 1.05
+                tot_sand_m3 = (final_qty * sand_per_unit_m3) * 1.08
+
+                base_crew_days = max(1, math.ceil(final_qty / prod_rate))
+                scaff_water_cost = base_crew_days * 15000.0
+
+                if "عادي" in brick_type:
+                    selected_brick_1000 = p_brick_ord
+                    truck_cap = 4000
+                elif "جمهوري" in brick_type:
+                    selected_brick_1000 = p_brick_rep
+                    truck_cap = 4000
+                elif "ثرمستون" in brick_type:
+                    selected_brick_1000 = p_thermo
+                    truck_cap = 1500
+                else:
+                    selected_brick_1000 = p_block
+                    truck_cap = 1200
+
+                b_unit_price = selected_brick_1000 / 1000.0
+                mat_cost = (tot_bricks * b_unit_price) + (tot_cement_ton * p_cement_ord) + (tot_sand_m3 * p_sand) + scaff_water_cost
+                skilled_role_txt = "بنّاء"
+                skilled_per_crew = 1
+
+                num_brick_trucks = math.ceil(tot_bricks / truck_cap)
                 materials_breakdown = [
-                    f"كمية التراب النظيف / السبيس المفكك (معامل حدل 1.20): **{loose_soil_m3:.2f} م³**",
-                    f"آليات الحدل والكريدر والرش بالماء ({base_crew_days} يوم): **{compactor_cost:,.0f} د.ع**"
+                    f"عدد الطابوق/البلوك (مع هدر {brick_waste_pct}%): **{tot_bricks:,} قطعة**",
+                    f"السمنت العادي (مع هدر 5%): **{tot_cement_ton:.3f} طن**",
+                    f"الرمل الأسود (مع هدر 8%): **{tot_sand_m3:.3f} م³**",
+                    f"السقالات والماء ({base_crew_days} يوم): **{scaff_water_cost:,.0f} د.ع**"
                 ]
-                trucks_info = [f"قلاب تراب/سبيس (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
-            else:
-                loose_soil_m3 = final_qty * 1.25
-                base_crew_days = max(1, math.ceil(final_qty / 40.0))
-                excavator_cost = base_crew_days * 120000.0
-                mat_cost = excavator_cost
-                skilled_role_txt = "مشغّل حفارة"
+                trucks_info = [
+                    f"سيارة نقل طابوق (سعة {truck_cap:,}): **{num_brick_trucks} سيارة**",
+                    f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**"
+                ]
+
+            elif "حديد" in item_choice:
+                unit_label = "طن"
+                kg_per_m = (rebar_dia ** 2) / 162.0
+                total_linear_m = count_num * length_m
+                net_ton = (total_linear_m * kg_per_m) / 1000.0
+                tot_ton_with_waste = net_ton * 1.05
+                final_qty = round(tot_ton_with_waste, 3)
+                total_bars_needed = math.ceil((total_linear_m * 1.05) / rebar_bar_len)
+                binding_wire_kg = tot_ton_with_waste * 11.0
+                binding_wire_cost = binding_wire_kg * 2000.0
+
+                mat_cost = (tot_ton_with_waste * p_rebar) + binding_wire_cost
+                base_crew_days = max(1, math.ceil(tot_ton_with_waste / 0.5))
+                skilled_role_txt = "حداد"
+                skilled_per_crew = 1
+                unskilled_per_crew = 4
+
+                materials_breakdown = [
+                    f"الوزن الكلي للحديد (مع هدر 5%): **{tot_ton_with_waste:.3f} طن** (سعر النشرة: **{p_rebar:,.0f} د/طن** | **{p_rebar/1000:,.0f} د/كغم**)",
+                    f"عدد الأشياش (قطر {rebar_dia} ملم × {rebar_bar_len} م): **{total_bars_needed} شيش**",
+                    f"سيم التربيط القياسي ({binding_wire_kg:.1f} كغم): **{binding_wire_cost:,.0f} د.ع**"
+                ]
+                trucks_info = [f"تريلة نقل حديد (سعة 25 طن): **{math.ceil(tot_ton_with_waste / 25.0)} سيارة**"]
+
+            elif "الطرق" in item_choice:
+                unit_label = "م²"
+                final_qty = net_area_m2
+                asphalt_ton = vol_m3 * 2.35 * 1.03
+                base_crew_days = max(1, math.ceil(final_qty / 200.0))
+                paver_roller_cost = base_crew_days * 180000.0
+                mat_cost = (asphalt_ton * p_asphalt) + paver_roller_cost
+                skilled_role_txt = "مشغّل فارشة/حادلة"
+                skilled_per_crew = 2
+                unskilled_per_crew = 4
+
+                materials_breakdown = [
+                    f"الكونكريت الأسفلتي (كثافة 2.35 طن/م³ + هدر 3%): **{asphalt_ton:.2f} طن** ({vol_m3:.2f} م³)",
+                    f"آليات الفرش والحدل والرابط القيري ({base_crew_days} يوم): **{paver_roller_cost:,.0f} د.ع**"
+                ]
+                trucks_info = [f"قلاب أسفلت (سعة 20 طن): **{math.ceil(asphalt_ton / 20.0)} سيارة**"]
+
+            elif "الإنهاء" in item_choice:
+                unit_label = "م²"
+                final_qty = net_area_m2
+                if "اللبخ" in finishing_subtype:
+                    cem_ton = final_qty * 0.009 * 1.05
+                    sand_m3 = final_qty * 0.025 * 1.08
+                    base_crew_days = max(1, math.ceil(final_qty / 20.0))
+                    scaff_cost = base_crew_days * 12000.0
+                    mat_cost = (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + scaff_cost
+                    skilled_role_txt = "خلفة لبّاخ"
+                    skilled_per_crew = 1
+                    unskilled_per_crew = 2
+                    materials_breakdown = [
+                        f"السمنت العادي للبخ (مع هدر 5%): **{cem_ton:.2f} طن**",
+                        f"الرمل الأسود المنخول (مع هدر 8%): **{sand_m3:.2f} م³**",
+                        f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                    ]
+                    trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
+                elif "البياض" in finishing_subtype:
+                    gypsum_ton = (final_qty * 0.025) * 1.08
+                    base_crew_days = max(1, math.ceil(final_qty / 18.0))
+                    scaff_cost = base_crew_days * 12000.0
+                    mat_cost = (gypsum_ton * p_gypsum) + scaff_cost
+                    skilled_role_txt = "خلفة بيّاض"
+                    skilled_per_crew = 1
+                    unskilled_per_crew = 2
+                    materials_breakdown = [
+                        f"الجص والبورك للبياض (سمك 2 سم + هدر 8%): **{gypsum_ton:.2f} طن**",
+                        f"السقالات والماء ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                    ]
+                    trucks_info = ["نقل جص وبورك (سيارة حمل متوسطة): **1 سيارة**"]
+                else:
+                    paint_liters = math.ceil((final_qty * paint_coats * 0.13) * 1.05)
+                    base_crew_days = max(1, math.ceil(final_qty / 40.0))
+                    scaff_cost = base_crew_days * 10000.0
+                    mat_cost = (paint_liters * p_paint) + scaff_cost
+                    skilled_role_txt = "خلفة صبّاغ"
+                    skilled_per_crew = 1
+                    unskilled_per_crew = 1
+                    materials_breakdown = [
+                        f"الأصباغ ({paint_coats} وجه + هدر 5%): **{paint_liters} لتر**",
+                        f"المعجون والسنفرة والسقالات ({base_crew_days} يوم): **{scaff_cost:,.0f} د.ع**"
+                    ]
+                    trucks_info = ["نقل أصباغ ومواد إنهاء: **1 سيارة**"]
+
+            elif "الأرضيات" in item_choice:
+                unit_label = "م²"
+                final_qty = net_area_m2
+                tile_area_with_waste = final_qty * 1.08
+                cem_ton = final_qty * 0.018 * 1.05
+                sand_m3 = final_qty * 0.060 * 1.08
+                base_crew_days = max(1, math.ceil(final_qty / 12.0))
+                grout_water_cost = base_crew_days * 10000.0
+                mat_cost = (tile_area_with_waste * p_ceramic) + (cem_ton * p_cement_ord) + (sand_m3 * p_sand) + grout_water_cost
+                skilled_role_txt = "خلفة مبلّط"
                 skilled_per_crew = 1
                 unskilled_per_crew = 3
+
                 materials_breakdown = [
-                    f"كمية الحفريات المفككة للنقل (معامل انتفاش 1.25): **{loose_soil_m3:.2f} م³**",
-                    f"آليات الحفر والرفع ({base_crew_days} يوم): **{excavator_cost:,.0f} د.ع**"
+                    f"السيراميك/الكاشي (مع هدر 8%): **{tile_area_with_waste:.2f} م²**",
+                    f"السمنت العادي: **{cem_ton:.2f} طن** | الرمل: **{sand_m3:.2f} م³**"
                 ]
-                trucks_info = [f"قلاب نقل أنقاض وتراب (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
+                trucks_info = [f"قلاب رمل (سعة 16 م³): **{math.ceil(sand_m3 / 16.0)} سيارة**"]
 
-        crew_days = max(1, math.ceil(base_crew_days / num_crews))
-
-        if skilled_per_crew > 0 or extra_skilled > 0 or custom_skilled_days > 0:
-            sk_cnt = max(0, (skilled_per_crew * num_crews) + extra_skilled)
-            sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else (crew_days * sk_cnt)
-            if custom_skilled_days > 0:
-                sk_label = f"عامل ماهر ({skilled_role_txt} — تحديد يدوي للأيام)"
             else:
-                sk_label = f"عامل ماهر ({skilled_role_txt}: {sk_cnt} × {crew_days} يوم)"
-            labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
+                unit_label = "م³"
+                final_qty = vol_m3
+                if "دفن" in earthwork_subtype:
+                    loose_soil_m3 = final_qty * 1.20
+                    base_crew_days = max(1, math.ceil(final_qty / 160.0))
+                    compactor_cost = base_crew_days * 75000.0
+                    mat_cost = (loose_soil_m3 * (p_sand * 0.70)) + compactor_cost
+                    skilled_role_txt = "سائق آلية"
+                    skilled_per_crew = 0
+                    unskilled_per_crew = 3
+                    materials_breakdown = [
+                        f"كمية التراب النظيف / السبيس المفكك (معامل حدل 1.20): **{loose_soil_m3:.2f} م³**",
+                        f"آليات الحدل والكريدر والرش بالماء ({base_crew_days} يوم): **{compactor_cost:,.0f} د.ع**"
+                    ]
+                    trucks_info = [f"قلاب تراب/سبيس (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
+                else:
+                    loose_soil_m3 = final_qty * 1.25
+                    base_crew_days = max(1, math.ceil(final_qty / 40.0))
+                    excavator_cost = base_crew_days * 120000.0
+                    mat_cost = excavator_cost
+                    skilled_role_txt = "مشغّل حفارة"
+                    skilled_per_crew = 1
+                    unskilled_per_crew = 3
+                    materials_breakdown = [
+                        f"كمية الحفريات المفككة للنقل (معامل انتفاش 1.25): **{loose_soil_m3:.2f} م³**",
+                        f"آليات الحفر والرفع ({base_crew_days} يوم): **{excavator_cost:,.0f} د.ع**"
+                    ]
+                    trucks_info = [f"قلاب نقل أنقاض وتراب (سعة 16 م³): **{math.ceil(loose_soil_m3 / 16.0)} سيارة**"]
 
-        if custom_semi_days > 0:
-            labor_rows_detailed.append(("عامل شبه ماهر (تحديد يدوي للأيام)", int(custom_semi_days), w_semi))
+            crew_days = max(1, math.ceil(base_crew_days / num_crews))
 
-        if unskilled_per_crew > 0 or extra_unskilled > 0 or custom_unskilled_days > 0:
-            un_cnt = max(0, (unskilled_per_crew * num_crews) + extra_unskilled)
-            un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else (crew_days * un_cnt)
-            if custom_unskilled_days > 0:
-                un_label = "عامل غير ماهر (تحديد يدوي للأيام)"
-            else:
-                un_label = f"عامل غير ماهر ({un_cnt} عمال × {crew_days} يوم)"
-            labor_rows_detailed.append((un_label, un_tot, w_unskilled))
+            if skilled_per_crew > 0 or extra_skilled > 0 or custom_skilled_days > 0:
+                sk_cnt = max(0, (skilled_per_crew * num_crews) + extra_skilled)
+                sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else (crew_days * sk_cnt)
+                if custom_skilled_days > 0:
+                    sk_label = f"عامل ماهر ({skilled_role_txt} — تحديد يدوي للأيام)"
+                else:
+                    sk_label = f"عامل ماهر ({skilled_role_txt}: {sk_cnt} × {crew_days} يوم)"
+                labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
 
-    labor_cost = sum(days * rate for _, days, rate in labor_rows_detailed)
+            if custom_semi_days > 0:
+                labor_rows_detailed.append(("عامل شبه ماهر (تحديد يدوي للأيام)", int(custom_semi_days), w_semi))
 
-    # أيام الكادر الإشرافي والإداري والحراس (تتغير وحدها بشكل مستقل عند إدخال رقم، أو تتبع الكادر تلقائياً عند 0)
-    sup_days = int(custom_sup_days) if custom_sup_days > 0 else crew_days
-    total_guards_per_day = max(0, 1 + extra_guards)
-    supervision_cost = sup_days * (w_engineer + w_admin + (total_guards_per_day * w_guard))
+            if unskilled_per_crew > 0 or extra_unskilled > 0 or custom_unskilled_days > 0:
+                un_cnt = max(0, (unskilled_per_crew * num_crews) + extra_unskilled)
+                un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else (crew_days * un_cnt)
+                if custom_unskilled_days > 0:
+                    un_label = "عامل غير ماهر (تحديد يدوي للأيام)"
+                else:
+                    un_label = f"عامل غير ماهر ({un_cnt} عمال × {crew_days} يوم)"
+                labor_rows_detailed.append((un_label, un_tot, w_unskilled))
 
-    direct_cost = mat_cost + labor_cost + supervision_cost
-    profit_amount = direct_cost * (profit_pct / 100.0)
-    total_part_price = direct_cost + profit_amount
-    unit_price_final = total_part_price / final_qty if final_qty > 0 else 0.0
+        labor_cost = sum(days * rate for _, days, rate in labor_rows_detailed)
 
-    ic_val = item_code_map[item_choice]
-    ai_input_df = pd.DataFrame([{
-        'Item_Code': ic_val,
-        'Cement_Ord_Ton': p_cement_ord,
-        'Cement_Res_Ton': p_cement_res,
-        'Sand_Price_m3': p_sand,
-        'Gravel_Price_m3': p_gravel,
-        'Brick_Price_1000': selected_brick_1000,
-        'Rebar_Price_Ton': p_rebar,
-        'Asphalt_Price_Ton': p_asphalt,
-        'Gypsum_Price_Ton': p_gypsum,
-        'Ceramic_Price_m2': p_ceramic,
-        'Paint_Price_Liter': p_paint,
-        'Wood_Price_m3': p_wood,
-        'Skilled_Worker_Wage': w_skilled,
-        'Semi_Skilled_Wage': w_semi,
-        'Unskilled_Worker_Wage': w_unskilled,
-        'Engineer_Wage': w_engineer,
-        'Admin_Wage': w_admin,
-        'Guard_Wage': w_guard,
-        'Profit_Margin': profit_pct / 100.0
-    }])
-    ai_unit_pred = float(ai_model.predict(ai_input_df[ai_features])[0])
-    if is_concrete_item and ic_val in (1, 2, 3):
-        base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
-        bc, bs, bg = base_mix_map[ic_val]
-        diff_mat_unit = (
-            ((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res
-            + (s_m3_net - bs) * 1.08 * p_sand
-            + (g_m3_net - bg) * 1.08 * p_gravel
-        )
-        ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
+        # أيام الكادر الإشرافي والإداري والحراس (تتغير وحدها بشكل مستقل عند إدخال رقم، أو تتبع الكادر تلقائياً عند 0)
+        sup_days = int(custom_sup_days) if custom_sup_days > 0 else crew_days
+        total_guards_per_day = max(0, 1 + extra_guards)
+        supervision_cost = sup_days * (w_engineer + w_admin + (total_guards_per_day * w_guard))
 
-    st.markdown("---")
-    r1, r2, r3 = st.columns(3)
-    r1.metric(f"الكمية ({unit_label}) | المساحة", f"{final_qty:,.2f} {unit_label}", f"المساحة: {net_area_m2:,.1f} م²")
-    r2.metric(f"سعر الوحدة القياسي (دينار/{unit_label})", f"{unit_price_final:,.0f} د.ع", f"تقدير {ai_model_name}: {ai_unit_pred:,.0f} د.ع")
-    sup_lbl = f"الإشراف: {sup_days} يوم مخصص" if custom_sup_days > 0 else f"الإشراف: {sup_days} يوم قياسي"
-    r3.metric("الكلفة الإجمالية للفقرة", f"{total_part_price:,.0f} د.ع", f"الكادر: {crew_days} يوم | {sup_lbl}")
+        direct_cost = mat_cost + labor_cost + supervision_cost
+        profit_amount = direct_cost * (profit_pct / 100.0)
+        total_part_price = direct_cost + profit_amount
+        unit_price_final = total_part_price / final_qty if final_qty > 0 else 0.0
 
-    with st.expander("🔍 عرض التحليل القياسي الكامل (المواد، السيارات، الكادر التنفيذي، الكادر الإشرافي، الأرباح)", expanded=True):
-        c_an1, c_an2 = st.columns(2)
-        with c_an1:
-            st.markdown("**📦 المواد الأولية وعدد السيارات المطلوبة:**")
-            for mb in materials_breakdown:
-                st.write(f"- {mb}")
-            for tr in trucks_info:
-                st.write(f"- 🚛 {tr}")
-        with c_an2:
-            st.markdown(f"**👷 الكادر التنفيذي المباشر ({selected_gov} — {num_crews} فرقة):**")
-            for role_lbl, days, rate in labor_rows_detailed:
-                st.write(f"- {role_lbl}: **{days} يوم** × {rate:,.0f} د.ع")
+        ic_val = item_code_map[item_choice]
+        ai_input_df = pd.DataFrame([{
+            'Item_Code': ic_val,
+            'Cement_Ord_Ton': p_cement_ord,
+            'Cement_Res_Ton': p_cement_res,
+            'Sand_Price_m3': p_sand,
+            'Gravel_Price_m3': p_gravel,
+            'Brick_Price_1000': selected_brick_1000,
+            'Rebar_Price_Ton': p_rebar,
+            'Asphalt_Price_Ton': p_asphalt,
+            'Gypsum_Price_Ton': p_gypsum,
+            'Ceramic_Price_m2': p_ceramic,
+            'Paint_Price_Liter': p_paint,
+            'Wood_Price_m3': p_wood,
+            'Skilled_Worker_Wage': w_skilled,
+            'Semi_Skilled_Wage': w_semi,
+            'Unskilled_Worker_Wage': w_unskilled,
+            'Engineer_Wage': w_engineer,
+            'Admin_Wage': w_admin,
+            'Guard_Wage': w_guard,
+            'Profit_Margin': profit_pct / 100.0
+        }])
+        ai_unit_pred = float(ai_model.predict(ai_input_df[ai_features])[0])
+        if is_concrete_item and ic_val in (1, 2, 3):
+            base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
+            bc, bs, bg = base_mix_map[ic_val]
+            diff_mat_unit = (
+                ((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res
+                + (s_m3_net - bs) * 1.08 * p_sand
+                + (g_m3_net - bg) * 1.08 * p_gravel
+            )
+            ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
 
-            st.markdown(f"**🧑‍💼 الكادر الإشرافي والإداري والحراس ({sup_days} يوم):**")
-            st.write(f"- المهندس المشرف: **{sup_days} يوم** × {w_engineer:,.0f} د.ع")
-            st.write(f"- الإداري / المحاسب: **{sup_days} يوم** × {w_admin:,.0f} د.ع")
-            st.write(f"- الحراسة ({total_guards_per_day} حارس): **{sup_days} يوم** × {total_guards_per_day * w_guard:,.0f} د.ع")
+        st.markdown("---")
+        r1, r2, r3 = st.columns(3)
+        r1.metric(f"الكمية ({unit_label}) | المساحة", f"{final_qty:,.2f} {unit_label}", f"المساحة: {net_area_m2:,.1f} م²")
+        r2.metric(f"سعر الوحدة القياسي (دينار/{unit_label})", f"{unit_price_final:,.0f} د.ع", f"تقدير {ai_model_name}: {ai_unit_pred:,.0f} د.ع")
+        sup_lbl = f"الإشراف: {sup_days} يوم مخصص" if custom_sup_days > 0 else f"الإشراف: {sup_days} يوم قياسي"
+        r3.metric("الكلفة الإجمالية للفقرة", f"{total_part_price:,.0f} د.ع", f"الكادر: {crew_days} يوم | {sup_lbl}")
 
-        st.caption(
-            f"💰 المواد والآليات: **{mat_cost:,.0f} د.ع** | "
-            f"الأجور التنفيذية: **{labor_cost:,.0f} د.ع** | "
-            f"الإشراف والإدارة والحراسة: **{supervision_cost:,.0f} د.ع** | "
-            f"الأرباح والمصاريف الإدارية العامة ({profit_pct}%): **{profit_amount:,.0f} د.ع**"
-        )
+        with st.expander("🔍 عرض التحليل القياسي الكامل (المواد، السيارات، الكادر التنفيذي، الكادر الإشرافي، الأرباح)", expanded=True):
+            c_an1, c_an2 = st.columns(2)
+            with c_an1:
+                st.markdown("**📦 المواد الأولية وعدد السيارات المطلوبة:**")
+                for mb in materials_breakdown:
+                    st.write(f"- {mb}")
+                for tr in trucks_info:
+                    st.write(f"- 🚛 {tr}")
+            with c_an2:
+                st.markdown(f"**👷 الكادر التنفيذي المباشر ({selected_gov} — {num_crews} فرقة):**")
+                for role_lbl, days, rate in labor_rows_detailed:
+                    st.write(f"- {role_lbl}: **{days} يوم** × {rate:,.0f} د.ع")
 
-    if st.button("➕ إضافة هذه الفقرة إلى جدول الكميات الكلي للمشروع (BOQ)"):
-        en_base = get_en_item_label(item_choice)
-        en_full = f"{en_base} [{spec_summary_en}]" if is_concrete_item else en_base
-        st.session_state.boq_list.append({
-            "ت": len(st.session_state.boq_list) + 1,
-            "الجزء الإنشائي": part_name,
-            "الفقرة": item_choice,
-            "المواصفات والمقاومة": spec_summary_ar,
-            "نوع الفقرة_EN": en_full,
-            "المحافظة والتاريخ": f"{selected_gov} ({selected_month}/{selected_year})",
-            "العدد": count_num,
-            "الأبعاد": f"{length_m}m x {width_m}m x {thickness_cm}cm",
-            "المساحة (م²)": round(net_area_m2, 2),
-            "الوحدة": unit_label,
-            "الكمية": round(final_qty, 2),
-            "سعر الوحدة (د.ع)": round(unit_price_final, 0),
-            "كلفة المواد (د.ع)": round(mat_cost, 0),
-            "كلفة العمال (د.ع)": round(labor_cost, 0),
-            "كلفة الإشراف والإدارة (د.ع)": round(supervision_cost, 0),
-            "المبلغ الإجمالي (دينار)": round(total_part_price, 0),
-            "تفاصيل المواد والسيارات": " | ".join([re.sub(r'\*+', '', x) for x in (materials_breakdown + trucks_info)])
+                st.markdown(f"**🧑‍💼 الكادر الإشرافي والإداري والحراس ({sup_days} يوم):**")
+                st.write(f"- المهندس المشرف: **{sup_days} يوم** × {w_engineer:,.0f} د.ع")
+                st.write(f"- الإداري / المحاسب: **{sup_days} يوم** × {w_admin:,.0f} د.ع")
+                st.write(f"- الحراسة ({total_guards_per_day} حارس): **{sup_days} يوم** × {total_guards_per_day * w_guard:,.0f} د.ع")
+
+            st.caption(
+                f"💰 المواد والآليات: **{mat_cost:,.0f} د.ع** | "
+                f"الأجور التنفيذية: **{labor_cost:,.0f} د.ع** | "
+                f"الإشراف والإدارة والحراسة: **{supervision_cost:,.0f} د.ع** | "
+                f"الأرباح والمصاريف الإدارية العامة ({profit_pct}%): **{profit_amount:,.0f} د.ع**"
+            )
+
+        if st.button("➕ إضافة هذه الفقرة إلى جدول الكميات الكلي للمشروع (BOQ)"):
+            en_base = get_en_item_label(item_choice)
+            en_full = f"{en_base} [{spec_summary_en}]" if is_concrete_item else en_base
+            st.session_state.boq_list.append({
+                "ت": len(st.session_state.boq_list) + 1,
+                "الجزء الإنشائي": part_name,
+                "الفقرة": item_choice,
+                "المواصفات والمقاومة": spec_summary_ar,
+                "نوع الفقرة_EN": en_full,
+                "المحافظة والتاريخ": f"{selected_gov} ({selected_month}/{selected_year})",
+                "العدد": count_num,
+                "الأبعاد": f"{length_m}m x {width_m}m x {thickness_cm}cm",
+                "المساحة (م²)": round(net_area_m2, 2),
+                "الوحدة": unit_label,
+                "الكمية": round(final_qty, 2),
+                "سعر الوحدة (د.ع)": round(unit_price_final, 0),
+                "كلفة المواد (د.ع)": round(mat_cost, 0),
+                "كلفة العمال (د.ع)": round(labor_cost, 0),
+                "كلفة الإشراف والإدارة (د.ع)": round(supervision_cost, 0),
+                "المبلغ الإجمالي (دينار)": round(total_part_price, 0),
+                "تفاصيل المواد والسيارات": " | ".join([re.sub(r'\*+', '', x) for x in (materials_breakdown + trucks_info)])
+            })
+            st.success(f"✅ تمت إضافة ({part_name} - {spec_summary_ar}) إلى جدول الكميات بنجاح!")
+
+    st.divider()
+
+    # ==========================================
+    # 6. جدول الكميات وتصدير (PDF + Excel + AutoCAD DXF)
+    # ==========================================
+    tab1, tab2, tab3 = st.tabs([
+        "📋 جدول الكميات (BOQ) والتصدير (PDF + Excel + AutoCAD)",
+        "👷 جدول أجور العاملين الرسمي (18 محافظة)",
+        "📈 منحنى التنبؤ بالأسعار (2026 - 2030)"
+    ])
+
+    with tab1:
+        if len(st.session_state.boq_list) > 0:
+            boq_df = pd.DataFrame(st.session_state.boq_list)
+            display_df = boq_df.drop(columns=["نوع الفقرة_EN"]).copy()
+            st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+            grand_total = boq_df["المبلغ الإجمالي (دينار)"].sum()
+            tot_mat_all = boq_df["كلفة المواد (د.ع)"].sum()
+            tot_lab_all = boq_df["كلفة العمال (د.ع)"].sum()
+            tot_sup_all = boq_df["كلفة الإشراف والإدارة (د.ع)"].sum()
+
+            st.markdown("### 📊 الملخص المالي والهندسي الكلي للمشروع:")
+            s1, s2, s3, s4 = st.columns(4)
+            s1.metric("الكلفة الإجمالية للمشروع", f"{grand_total:,.0f} د.ع")
+            s2.metric("إجمالي كلفة المواد", f"{tot_mat_all:,.0f} د.ع")
+            s3.metric("إجمالي أجور العمال", f"{tot_lab_all:,.0f} د.ع")
+            s4.metric("إجمالي الإشراف والإدارة", f"{tot_sup_all:,.0f} د.ع")
+
+            def generate_official_pdf(df_boq, total_iqd, comp_en, logo_file, b_cat_en, w_cat_en, L_val, W_val, T_val, boq_raw):
+                pdf = FPDF(orientation='L', unit='mm', format='A4')
+                pdf.add_page()
+                
+                if logo_file is not None:
+                    ext = os.path.splitext(logo_file.name)[1].lower()
+                    if ext not in [".png", ".jpg", ".jpeg"]:
+                        ext = ".png"
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                        tmp.write(logo_file.getvalue())
+                        tmp_path = tmp.name
+                    pdf.image(tmp_path, x=15, y=10, w=25)
+                    os.remove(tmp_path)
+
+                pdf.set_font("Arial", 'B', 14)
+                pdf.cell(0, 8, comp_en.encode('ascii', 'ignore').decode('ascii').upper(), ln=True, align='C')
+                pdf.set_font("Arial", 'B', 12)
+                pdf.cell(0, 7, f"BILL OF QUANTITIES (BOQ) & STANDARD PRICE ANALYSIS ({b_cat_en.upper()})", ln=True, align='C')
+                pdf.set_font("Arial", '', 9)
+                pdf.cell(0, 6, f"Report Date: {datetime.now().strftime('%Y-%m-%d %H:%M')} | Iraqi Ministry of Planning Standard Price Guide", ln=True, align='C')
+                pdf.ln(6)
+
+                pdf.set_font("Arial", 'B', 7.2)
+                headers = ["No.", "Work Item & Grade", "Cnt", "Dimensions", "Unit", "Qty", "Unit Price", "Materials", "Labor", "Supervision", "Total (IQD)"]
+                widths = [8, 52, 9, 30, 11, 16, 24, 26, 24, 24, 34]
+                for h, w in zip(headers, widths):
+                    pdf.cell(w, 9, h, 1, 0, 'C')
+                pdf.ln()
+
+                pdf.set_font("Arial", '', 7.2)
+                for idx, r in df_boq.iterrows():
+                    dim_clean = str(r['الأبعاد']).encode('ascii', 'ignore').decode('ascii')
+                    item_en_clean = str(r['نوع الفقرة_EN']).encode('ascii', 'ignore').decode('ascii')
+                    u_en = "m3" if r['الوحدة'] == "م³" else ("m2" if r['الوحدة'] == "م²" else "Ton")
+                    pdf.cell(widths[0], 8, str(r['ت']), 1, 0, 'C')
+                    pdf.cell(widths[1], 8, item_en_clean[:34], 1, 0, 'L')
+                    pdf.cell(widths[2], 8, str(r['العدد']), 1, 0, 'C')
+                    pdf.cell(widths[3], 8, dim_clean, 1, 0, 'C')
+                    pdf.cell(widths[4], 8, u_en, 1, 0, 'C')
+                    pdf.cell(widths[5], 8, f"{r['الكمية']:.2f}", 1, 0, 'C')
+                    pdf.cell(widths[6], 8, f"{r['سعر الوحدة (د.ع)']:,.0f}", 1, 0, 'C')
+                    pdf.cell(widths[7], 8, f"{r['كلفة المواد (د.ع)']:,.0f}", 1, 0, 'C')
+                    pdf.cell(widths[8], 8, f"{r['كلفة العمال (د.ع)']:,.0f}", 1, 0, 'C')
+                    pdf.cell(widths[9], 8, f"{r['كلفة الإشراف والإدارة (د.ع)']:,.0f}", 1, 0, 'C')
+                    pdf.cell(widths[10], 8, f"{r['المبلغ الإجمالي (دينار)']:,.0f}", 1, 1, 'C')
+
+                pdf.ln(4)
+                pdf.set_font("Arial", 'B', 11)
+                pdf.cell(0, 7, f"GRAND TOTAL ESTIMATED PROJECT COST: {total_iqd:,.0f} IQD", ln=True, align='R')
+
+                pdf.add_page()
+                pdf.set_font("Arial", 'B', 12)
+                pdf.cell(0, 8, "ENGINEERING CROSS-SECTION & STRUCTURAL SCHEMATIC DIAGRAM", ln=True, align='C')
+                pdf_fig = generate_pdf_engineering_diagram(b_cat_en, w_cat_en, L_val, W_val, T_val, boq_raw)
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_img:
+                    pdf_fig.savefig(tmp_img.name, format='png', bbox_inches='tight', dpi=200)
+                    img_path = tmp_img.name
+                plt.close(pdf_fig)
+
+                pdf.image(img_path, x=18, y=24, w=260)
+                os.remove(img_path)
+
+                pdf.set_y(-15)
+                pdf.set_font("Arial", 'I', 8)
+                pdf.cell(0, 6, "Iraqi Construction AI & Standard Pricing System (Supervised by Dr. Ali Khalil | Eng. Team: Sajjad, Jaafar, Muslim, Mohammed)", ln=True, align='C')
+
+                raw_out = pdf.output(dest='S')
+                return bytes(raw_out) if isinstance(raw_out, (bytes, bytearray)) else raw_out.encode('latin-1')
+
+            def generate_excel_boq(df_display, total_iqd, tot_mat, tot_lab, tot_sup):
+                output = io.BytesIO()
+                with pd.ExcelWriter(output, engine='openpyxl') as writer:
+                    df_display.to_excel(writer, index=False, sheet_name='BOQ_جدول_الكميات')
+                    summary_df = pd.DataFrame({
+                        "البيان": [
+                            "اسم المشروع",
+                            "الشركة المنفذة",
+                            "إجمالي كلفة المواد والآليات (د.ع)",
+                            "إجمالي أجور العمال التنفيذيين (د.ع)",
+                            "إجمالي أجور الإشراف والإدارة والحراسة (د.ع)",
+                            "الكلفة الكلية للمشروع (د.ع)"
+                        ],
+                        "القيمة": [project_name, company_ar_name, tot_mat, tot_lab, tot_sup, total_iqd]
+                    })
+                    summary_df.to_excel(writer, index=False, sheet_name='الملخص_المالي')
+                return output.getvalue()
+
+            b_en_lbl = get_en_building_label(building_choice)
+            w_en_lbl = get_en_item_label(item_choice)
+
+            pdf_bytes = generate_official_pdf(
+                boq_df, grand_total, company_en_name, uploaded_logo,
+                b_en_lbl, w_en_lbl, length_m, width_m, thickness_cm, st.session_state.boq_list
+            )
+            excel_bytes = generate_excel_boq(display_df, grand_total, tot_mat_all, tot_lab_all, tot_sup_all)
+            dxf_bytes = generate_autocad_dxf(st.session_state.boq_list, b_en_lbl)
+
+            st.markdown("### 📥 تصدير الملفات الهندسية والمخططات المعتمدة:")
+            ex1, ex2, ex3 = st.columns(3)
+            with ex1:
+                st.download_button(
+                    label="📄 تحميل التقرير الرسمي (PDF)",
+                    data=pdf_bytes,
+                    file_name=f"BOQ_Report_{datetime.now().strftime('%Y%m%d')}.pdf",
+                    mime="application/pdf"
+                )
+            with ex2:
+                st.download_button(
+                    label="📊 تحميل جدول الكميات (Excel)",
+                    data=excel_bytes,
+                    file_name=f"BOQ_Iraq_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+            with ex3:
+                st.download_button(
+                    label="📐 تصدير مخطط أوتوكاد (DXF)",
+                    data=dxf_bytes,
+                    file_name=f"Structural_Plan_{datetime.now().strftime('%Y%m%d')}.dxf",
+                    mime="application/dxf"
+                )
+
+            with st.expander("🖼️ معاينة المخطط الهندسي المرفق في التقرير قبل التحميل", expanded=True):
+                preview_fig = generate_pdf_engineering_diagram(
+                    b_en_lbl, w_en_lbl, length_m, width_m, thickness_cm,
+                    st.session_state.boq_list
+                )
+                st.pyplot(preview_fig)
+                plt.close(preview_fig)
+
+            if st.button("🗑️ مسح جدول الكميات والبدء بمشروع جديد"):
+                st.session_state.boq_list = []
+                st.rerun()
+        else:
+            st.info("ℹ️ جدول الكميات فارغ حالياً. أدخل أبعاد الفقرة في الأعلى ثم اضغط على زر (➕ إضافة هذه الفقرة إلى جدول الكميات الكلي للمشروع).")
+
+    with tab2:
+        st.subheader("👷 جدول أجور العاملين والكادر الهندسي الرسمي (18 محافظة عراقية - 2026)")
+        wages_display = gov_df.copy()
+        wages_display.insert(0, "ت", range(1, len(wages_display) + 1))
+        wages_display = wages_display.rename(columns={
+            "Governorate": "المحافظة",
+            "Skilled": "العامل الماهر / الخلفة (د.ع/يوم)",
+            "Semi_Skilled": "العامل شبه الماهر (د.ع/يوم)",
+            "Unskilled": "العامل غير الماهر (د.ع/يوم)",
+            "Engineer": "المهندس المشرف (د.ع/يوم)",
+            "Admin": "الإداري / المحاسب (د.ع/يوم)",
+            "Guard": "الحارس (د.ع/يوم)",
+            "Transport_Factor": "معامل النقل"
         })
-        st.success(f"✅ تمت إضافة ({part_name} - {spec_summary_ar}) إلى جدول الكميات بنجاح!")
+        st.dataframe(wages_display, use_container_width=True, hide_index=True)
 
-st.divider()
+    with tab3:
+        st.subheader("📈 منحنى التنبؤ الزمني بأسعار المواد الإنشائية (محرك Ridge Seasonal: 2026 - 2030)")
+        chart_df = timeline_df.copy()
+        chart_df['التاريخ'] = chart_df['Year'].astype(str) + "-" + chart_df['Month'].astype(str).str.zfill(2)
+        
+        annual_summary = chart_df[chart_df['Month'] == 10][['Year', 'Cement_Res_Ton', 'Cement_Ord_Ton', 'Rebar_Ton', 'Brick_Ord_1000', 'Sand_m3', 'Gravel_m3']].copy()
+        annual_summary.insert(0, "ت", range(1, len(annual_summary) + 1))
+        annual_summary = annual_summary.rename(columns={
+            'Year': 'السنة',
+            'Cement_Res_Ton': 'السمنت المقاوم (د.ع/طن)',
+            'Cement_Ord_Ton': 'السمنت العادي (د.ع/طن)',
+            'Rebar_Ton': 'حديد التسليح (د.ع/طن)',
+            'Brick_Ord_1000': 'الطابوق العادي (د.ع/ألف)',
+            'Sand_m3': 'الرمل الأسود (د.ع/م³)',
+            'Gravel_m3': 'الحصى العادي (د.ع/م³)'
+        })
+        st.dataframe(annual_summary, use_container_width=True, hide_index=True)
 
-# ==========================================
-# 6. جدول الكميات وتصدير (PDF + Excel + AutoCAD DXF)
-# ==========================================
-tab1, tab2, tab3 = st.tabs([
-    "📋 جدول الكميات (BOQ) والتصدير (PDF + Excel + AutoCAD)",
-    "👷 جدول أجور العاملين الرسمي (18 محافظة)",
-    "📈 منحنى التنبؤ بالأسعار (2026 - 2030)"
-])
-
-with tab1:
-    if len(st.session_state.boq_list) > 0:
-        boq_df = pd.DataFrame(st.session_state.boq_list)
-        display_df = boq_df.drop(columns=["نوع الفقرة_EN"]).copy()
-        st.dataframe(display_df, use_container_width=True, hide_index=True)
-
-        grand_total = boq_df["المبلغ الإجمالي (دينار)"].sum()
-        tot_mat_all = boq_df["كلفة المواد (د.ع)"].sum()
-        tot_lab_all = boq_df["كلفة العمال (د.ع)"].sum()
-        tot_sup_all = boq_df["كلفة الإشراف والإدارة (د.ع)"].sum()
-
-        st.markdown("### 📊 الملخص المالي والهندسي الكلي للمشروع:")
-        s1, s2, s3, s4 = st.columns(4)
-        s1.metric("الكلفة الإجمالية للمشروع", f"{grand_total:,.0f} د.ع")
-        s2.metric("إجمالي كلفة المواد", f"{tot_mat_all:,.0f} د.ع")
-        s3.metric("إجمالي أجور العمال", f"{tot_lab_all:,.0f} د.ع")
-        s4.metric("إجمالي الإشراف والإدارة", f"{tot_sup_all:,.0f} د.ع")
-
-        def generate_official_pdf(df_boq, total_iqd, comp_en, logo_file, b_cat_en, w_cat_en, L_val, W_val, T_val, boq_raw):
-            pdf = FPDF(orientation='L', unit='mm', format='A4')
-            pdf.add_page()
-            
-            if logo_file is not None:
-                ext = os.path.splitext(logo_file.name)[1].lower()
-                if ext not in [".png", ".jpg", ".jpeg"]:
-                    ext = ".png"
-                with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-                    tmp.write(logo_file.getvalue())
-                    tmp_path = tmp.name
-                pdf.image(tmp_path, x=15, y=10, w=25)
-                os.remove(tmp_path)
-
-            pdf.set_font("Arial", 'B', 14)
-            pdf.cell(0, 8, comp_en.encode('ascii', 'ignore').decode('ascii').upper(), ln=True, align='C')
-            pdf.set_font("Arial", 'B', 12)
-            pdf.cell(0, 7, f"BILL OF QUANTITIES (BOQ) & STANDARD PRICE ANALYSIS ({b_cat_en.upper()})", ln=True, align='C')
-            pdf.set_font("Arial", '', 9)
-            pdf.cell(0, 6, f"Report Date: {datetime.now().strftime('%Y-%m-%d %H:%M')} | Iraqi Ministry of Planning Standard Price Guide", ln=True, align='C')
-            pdf.ln(6)
-
-            pdf.set_font("Arial", 'B', 7.2)
-            headers = ["No.", "Work Item & Grade", "Cnt", "Dimensions", "Unit", "Qty", "Unit Price", "Materials", "Labor", "Supervision", "Total (IQD)"]
-            widths = [8, 52, 9, 30, 11, 16, 24, 26, 24, 24, 34]
-            for h, w in zip(headers, widths):
-                pdf.cell(w, 9, h, 1, 0, 'C')
-            pdf.ln()
-
-            pdf.set_font("Arial", '', 7.2)
-            for idx, r in df_boq.iterrows():
-                dim_clean = str(r['الأبعاد']).encode('ascii', 'ignore').decode('ascii')
-                item_en_clean = str(r['نوع الفقرة_EN']).encode('ascii', 'ignore').decode('ascii')
-                u_en = "m3" if r['الوحدة'] == "م³" else ("m2" if r['الوحدة'] == "م²" else "Ton")
-                pdf.cell(widths[0], 8, str(r['ت']), 1, 0, 'C')
-                pdf.cell(widths[1], 8, item_en_clean[:34], 1, 0, 'L')
-                pdf.cell(widths[2], 8, str(r['العدد']), 1, 0, 'C')
-                pdf.cell(widths[3], 8, dim_clean, 1, 0, 'C')
-                pdf.cell(widths[4], 8, u_en, 1, 0, 'C')
-                pdf.cell(widths[5], 8, f"{r['الكمية']:.2f}", 1, 0, 'C')
-                pdf.cell(widths[6], 8, f"{r['سعر الوحدة (د.ع)']:,.0f}", 1, 0, 'C')
-                pdf.cell(widths[7], 8, f"{r['كلفة المواد (د.ع)']:,.0f}", 1, 0, 'C')
-                pdf.cell(widths[8], 8, f"{r['كلفة العمال (د.ع)']:,.0f}", 1, 0, 'C')
-                pdf.cell(widths[9], 8, f"{r['كلفة الإشراف والإدارة (د.ع)']:,.0f}", 1, 0, 'C')
-                pdf.cell(widths[10], 8, f"{r['المبلغ الإجمالي (دينار)']:,.0f}", 1, 1, 'C')
-
-            pdf.ln(4)
-            pdf.set_font("Arial", 'B', 11)
-            pdf.cell(0, 7, f"GRAND TOTAL ESTIMATED PROJECT COST: {total_iqd:,.0f} IQD", ln=True, align='R')
-
-            pdf.add_page()
-            pdf.set_font("Arial", 'B', 12)
-            pdf.cell(0, 8, "ENGINEERING CROSS-SECTION & STRUCTURAL SCHEMATIC DIAGRAM", ln=True, align='C')
-            pdf_fig = generate_pdf_engineering_diagram(b_cat_en, w_cat_en, L_val, W_val, T_val, boq_raw)
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_img:
-                pdf_fig.savefig(tmp_img.name, format='png', bbox_inches='tight', dpi=200)
-                img_path = tmp_img.name
-            plt.close(pdf_fig)
-
-            pdf.image(img_path, x=18, y=24, w=260)
-            os.remove(img_path)
-
-            pdf.set_y(-15)
-            pdf.set_font("Arial", 'I', 8)
-            pdf.cell(0, 6, "Iraqi Construction AI & Standard Pricing System (Supervised by Dr. Ali Khalil | Eng. Team: Sajjad, Jaafar, Muslim, Mohammed)", ln=True, align='C')
-
-            raw_out = pdf.output(dest='S')
-            return bytes(raw_out) if isinstance(raw_out, (bytes, bytearray)) else raw_out.encode('latin-1')
-
-        def generate_excel_boq(df_display, total_iqd, tot_mat, tot_lab, tot_sup):
-            output = io.BytesIO()
-            with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                df_display.to_excel(writer, index=False, sheet_name='BOQ_جدول_الكميات')
-                summary_df = pd.DataFrame({
-                    "البيان": [
-                        "اسم المشروع",
-                        "الشركة المنفذة",
-                        "إجمالي كلفة المواد والآليات (د.ع)",
-                        "إجمالي أجور العمال التنفيذيين (د.ع)",
-                        "إجمالي أجور الإشراف والإدارة والحراسة (د.ع)",
-                        "الكلفة الكلية للمشروع (د.ع)"
-                    ],
-                    "القيمة": [project_name, company_ar_name, tot_mat, tot_lab, tot_sup, total_iqd]
-                })
-                summary_df.to_excel(writer, index=False, sheet_name='الملخص_المالي')
-            return output.getvalue()
-
-        b_en_lbl = get_en_building_label(building_choice)
-        w_en_lbl = get_en_item_label(item_choice)
-
-        pdf_bytes = generate_official_pdf(
-            boq_df, grand_total, company_en_name, uploaded_logo,
-            b_en_lbl, w_en_lbl, length_m, width_m, thickness_cm, st.session_state.boq_list
-        )
-        excel_bytes = generate_excel_boq(display_df, grand_total, tot_mat_all, tot_lab_all, tot_sup_all)
-        dxf_bytes = generate_autocad_dxf(st.session_state.boq_list, b_en_lbl)
-
-        st.markdown("### 📥 تصدير الملفات الهندسية والمخططات المعتمدة:")
-        ex1, ex2, ex3 = st.columns(3)
-        with ex1:
-            st.download_button(
-                label="📄 تحميل التقرير الرسمي (PDF)",
-                data=pdf_bytes,
-                file_name=f"BOQ_Report_{datetime.now().strftime('%Y%m%d')}.pdf",
-                mime="application/pdf"
-            )
-        with ex2:
-            st.download_button(
-                label="📊 تحميل جدول الكميات (Excel)",
-                data=excel_bytes,
-                file_name=f"BOQ_Iraq_{datetime.now().strftime('%Y%m%d')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            )
-        with ex3:
-            st.download_button(
-                label="📐 تصدير مخطط أوتوكاد (DXF)",
-                data=dxf_bytes,
-                file_name=f"Structural_Plan_{datetime.now().strftime('%Y%m%d')}.dxf",
-                mime="application/dxf"
-            )
-
-        with st.expander("🖼️ معاينة المخطط الهندسي المرفق في التقرير قبل التحميل", expanded=True):
-            preview_fig = generate_pdf_engineering_diagram(
-                b_en_lbl, w_en_lbl, length_m, width_m, thickness_cm,
-                st.session_state.boq_list
-            )
-            st.pyplot(preview_fig)
-            plt.close(preview_fig)
-
-        if st.button("🗑️ مسح جدول الكميات والبدء بمشروع جديد"):
-            st.session_state.boq_list = []
-            st.rerun()
-    else:
-        st.info("ℹ️ جدول الكميات فارغ حالياً. أدخل أبعاد الفقرة في الأعلى ثم اضغط على زر (➕ إضافة هذه الفقرة إلى جدول الكميات الكلي للمشروع).")
-
-with tab2:
-    st.subheader("👷 جدول أجور العاملين والكادر الهندسي الرسمي (18 محافظة عراقية - 2026)")
-    wages_display = gov_df.copy()
-    wages_display.insert(0, "ت", range(1, len(wages_display) + 1))
-    wages_display = wages_display.rename(columns={
-        "Governorate": "المحافظة",
-        "Skilled": "العامل الماهر / الخلفة (د.ع/يوم)",
-        "Semi_Skilled": "العامل شبه الماهر (د.ع/يوم)",
-        "Unskilled": "العامل غير الماهر (د.ع/يوم)",
-        "Engineer": "المهندس المشرف (د.ع/يوم)",
-        "Admin": "الإداري / المحاسب (د.ع/يوم)",
-        "Guard": "الحارس (د.ع/يوم)",
-        "Transport_Factor": "معامل النقل"
-    })
-    st.dataframe(wages_display, use_container_width=True, hide_index=True)
-
-with tab3:
-    st.subheader("📈 منحنى التنبؤ الزمني بأسعار المواد الإنشائية (محرك Ridge Seasonal: 2026 - 2030)")
-    chart_df = timeline_df.copy()
-    chart_df['التاريخ'] = chart_df['Year'].astype(str) + "-" + chart_df['Month'].astype(str).str.zfill(2)
-    
-    annual_summary = chart_df[chart_df['Month'] == 10][['Year', 'Cement_Res_Ton', 'Cement_Ord_Ton', 'Rebar_Ton', 'Brick_Ord_1000', 'Sand_m3', 'Gravel_m3']].copy()
-    annual_summary.insert(0, "ت", range(1, len(annual_summary) + 1))
-    annual_summary = annual_summary.rename(columns={
-        'Year': 'السنة',
-        'Cement_Res_Ton': 'السمنت المقاوم (د.ع/طن)',
-        'Cement_Ord_Ton': 'السمنت العادي (د.ع/طن)',
-        'Rebar_Ton': 'حديد التسليح (د.ع/طن)',
-        'Brick_Ord_1000': 'الطابوق العادي (د.ع/ألف)',
-        'Sand_m3': 'الرمل الأسود (د.ع/م³)',
-        'Gravel_m3': 'الحصى العادي (د.ع/م³)'
-    })
-    st.dataframe(annual_summary, use_container_width=True, hide_index=True)
-
-    fig_fc, ax_fc = plt.subplots(figsize=(10, 4.2), dpi=140)
-    x_idx = np.arange(len(chart_df))
-    ax_fc.plot(x_idx, chart_df['Cement_Res_Ton'] / 1000.0, linewidth=2.0, label="Resistant Cement (k IQD/Ton)")
-    ax_fc.plot(x_idx, chart_df['Brick_Ord_1000'] / 1000.0, linewidth=2.0, label="Ordinary Brick (k IQD/1000)")
-    ax_fc.plot(x_idx, chart_df['Sand_m3'] / 1000.0, linewidth=2.0, label="Sand (k IQD/m3)")
-    ax_fc.plot(x_idx, chart_df['Gravel_m3'] / 1000.0, linewidth=2.0, label="Gravel (k IQD/m3)")
-    
-    tick_positions = [i for i, m in enumerate(chart_df['Month']) if m == 1]
-    tick_labels = [str(y) for y in chart_df.loc[tick_positions, 'Year']]
-    ax_fc.set_xticks(tick_positions)
-    ax_fc.set_xticklabels(tick_labels)
-    ax_fc.set_title("Monthly Price Trajectory & Seasonality (2026 - 2030)", fontweight='bold')
-    ax_fc.set_xlabel("Year")
-    ax_fc.set_ylabel("Price (Thousand IQD)")
-    ax_fc.grid(True, linestyle='--', alpha=0.5)
-    ax_fc.legend()
-    plt.tight_layout()
-    st.pyplot(fig_fc)
-    plt.close(fig_fc)
+        fig_fc, ax_fc = plt.subplots(figsize=(10, 4.2), dpi=140)
+        x_idx = np.arange(len(chart_df))
+        ax_fc.plot(x_idx, chart_df['Cement_Res_Ton'] / 1000.0, linewidth=2.0, label="Resistant Cement (k IQD/Ton)")
+        ax_fc.plot(x_idx, chart_df['Brick_Ord_1000'] / 1000.0, linewidth=2.0, label="Ordinary Brick (k IQD/1000)")
+        ax_fc.plot(x_idx, chart_df['Sand_m3'] / 1000.0, linewidth=2.0, label="Sand (k IQD/m3)")
+        ax_fc.plot(x_idx, chart_df['Gravel_m3'] / 1000.0, linewidth=2.0, label="Gravel (k IQD/m3)")
+        
+        tick_positions = [i for i, m in enumerate(chart_df['Month']) if m == 1]
+        tick_labels = [str(y) for y in chart_df.loc[tick_positions, 'Year']]
+        ax_fc.set_xticks(tick_positions)
+        ax_fc.set_xticklabels(tick_labels)
+        ax_fc.set_title("Monthly Price Trajectory & Seasonality (2026 - 2030)", fontweight='bold')
+        ax_fc.set_xlabel("Year")
+        ax_fc.set_ylabel("Price (Thousand IQD)")
+        ax_fc.grid(True, linestyle='--', alpha=0.5)
+        ax_fc.legend()
+        plt.tight_layout()
+        st.pyplot(fig_fc)
+        plt.close(fig_fc)
