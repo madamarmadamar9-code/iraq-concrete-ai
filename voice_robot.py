@@ -165,12 +165,10 @@ def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
         "thickness_cm": None,
     }
 
-    # استخراج رمز العنصر (مثل C1, F1, B2, S1, W1)
     sym_match = re.search(r"\b([A-Za-z]\d+)\b", text)
     if sym_match:
         parsed["symbol"] = sym_match.group(1).upper()
 
-    # تحديد الفقرة الإنشائية من الكلام
     if any(w in text for w in ["غير مسلحة", "تعمية", "نظافة", "1-1"]):
         parsed["item"] = "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]"
     elif any(w in text for w in ["اساس", "أساس", "أسس", "قاعدة", "قواعد"]):
@@ -192,7 +190,6 @@ def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
     elif any(w in text for w in ["ترابية", "حفر", "حفريات", "دفن", "سبيس"]):
         parsed["item"] = "الأعمال الترابية والحفريات والدفن (Earthworks)"
 
-    # فئة الخرسانة
     g_match = re.search(r"\b[Cc](15|16|20|25|30|35|40|45)\b", text)
     if g_match:
         code_g = g_match.group(1)
@@ -201,23 +198,19 @@ def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
                 parsed["grade"] = k
                 break
 
-    # السنة (2026 - 2030)
     y_match = re.search(r"\b(202[6-9]|2030)\b", text)
     if y_match:
         parsed["year"] = int(y_match.group(1))
 
-    # المحافظة
     for g in gov_names:
         if g in text:
             parsed["gov"] = g
             break
 
-    # العدد
     c_match = re.search(r"(?:عدد|العدد)\s*(\d+)", text)
     if c_match:
         parsed["count"] = max(1, int(c_match.group(1)))
 
-    # الأبعاد (طول × عرض × ارتفاع/سمك)
     cleaned = re.sub(r"\b[A-Za-z]\d+\b", "", text)
     cleaned = re.sub(r"\b20\d{2}\b", "", cleaned)
     if c_match:
@@ -227,7 +220,6 @@ def parse_voice_engineering_command(text: str, gov_names: list[str]) -> dict:
     if len(nums) >= 3:
         parsed["length"] = nums[0]
         parsed["width"] = nums[1]
-        # إذا كان الرقم الثالث بالمتر (مثل 3.5 م) نحوله إلى سم (350 سم) ليطابق معادلة التطبيق
         third = nums[2]
         parsed["thickness_cm"] = third * 100.0 if third <= 10.0 else third
     elif len(nums) == 2:
@@ -260,8 +252,11 @@ def calculate_with_app_engine(
     gov_df: pd.DataFrame,
     origin_multipliers: dict,
 ) -> dict:
-    row_m = timeline_df[(timeline_df['Year'] == year) & (timeline_df['Month'] == month)].iloc[0]
-    gov_row = gov_df[gov_df['Governorate'] == gov_name].iloc[0]
+    sub_m = timeline_df[(timeline_df['Year'] == year) & (timeline_df['Month'] == month)]
+    row_m = sub_m.iloc[0] if len(sub_m) > 0 else timeline_df.iloc[0]
+
+    sub_g = gov_df[gov_df['Governorate'] == gov_name]
+    gov_row = sub_g.iloc[0] if len(sub_g) > 0 else gov_df.iloc[0]
 
     t_factor = float(gov_row["Transport_Factor"]) if apply_transport else 1.00
     o_factor = origin_multipliers.get(origin_choice, 1.00)
@@ -410,37 +405,40 @@ def calculate_with_app_engine(
     total_price = direct_cost + profit_amount
     unit_price = total_price / final_qty if final_qty > 0 else 0.0
 
-    # تنبؤ محرك الذكاء الاصطناعي XGBoost
+    # تنبؤ محرك الذكاء الاصطناعي XGBoost مع حماية برمجية كاملة
     ic_val = ITEM_CODE_MAP.get(item_choice, 3)
     ai_unit_pred = unit_price
-    if ai_bundle and "model" in ai_bundle:
-        ai_df = pd.DataFrame([{
-            'Item_Code': ic_val,
-            'Cement_Ord_Ton': p_cement_ord,
-            'Cement_Res_Ton': p_cement_res,
-            'Sand_Price_m3': p_sand,
-            'Gravel_Price_m3': p_gravel,
-            'Brick_Price_1000': p_brick_ord,
-            'Rebar_Price_Ton': p_rebar,
-            'Asphalt_Price_Ton': p_asphalt,
-            'Gypsum_Price_Ton': p_gypsum,
-            'Ceramic_Price_m2': p_ceramic,
-            'Paint_Price_Liter': p_paint,
-            'Wood_Price_m3': p_wood,
-            'Skilled_Worker_Wage': w_skilled,
-            'Semi_Skilled_Wage': w_semi,
-            'Unskilled_Worker_Wage': w_unskilled,
-            'Engineer_Wage': w_engineer,
-            'Admin_Wage': w_admin,
-            'Guard_Wage': w_guard,
-            'Profit_Margin': profit_pct / 100.0
-        }])
-        ai_unit_pred = float(ai_bundle["model"].predict(ai_df[ai_bundle["features"]])[0])
-        if is_concrete and ic_val in (1, 2, 3):
-            base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
-            bc, bs, bg = base_mix_map[ic_val]
-            diff_mat = (((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res + (s_m3_net - bs) * 1.08 * p_sand + (g_m3_net - bg) * 1.08 * p_gravel)
-            ai_unit_pred += diff_mat * (1.0 + profit_pct / 100.0)
+    if ai_bundle and "model" in ai_bundle and "features" in ai_bundle:
+        try:
+            ai_df = pd.DataFrame([{
+                'Item_Code': ic_val,
+                'Cement_Ord_Ton': p_cement_ord,
+                'Cement_Res_Ton': p_cement_res,
+                'Sand_Price_m3': p_sand,
+                'Gravel_Price_m3': p_gravel,
+                'Brick_Price_1000': p_brick_ord,
+                'Rebar_Price_Ton': p_rebar,
+                'Asphalt_Price_Ton': p_asphalt,
+                'Gypsum_Price_Ton': p_gypsum,
+                'Ceramic_Price_m2': p_ceramic,
+                'Paint_Price_Liter': p_paint,
+                'Wood_Price_m3': p_wood,
+                'Skilled_Worker_Wage': w_skilled,
+                'Semi_Skilled_Wage': w_semi,
+                'Unskilled_Worker_Wage': w_unskilled,
+                'Engineer_Wage': w_engineer,
+                'Admin_Wage': w_admin,
+                'Guard_Wage': w_guard,
+                'Profit_Margin': profit_pct / 100.0
+            }])
+            ai_unit_pred = float(ai_bundle["model"].predict(ai_df[ai_bundle["features"]])[0])
+            if is_concrete and ic_val in (1, 2, 3):
+                base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
+                bc, bs, bg = base_mix_map[ic_val]
+                diff_mat = (((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res + (s_m3_net - bs) * 1.08 * p_sand + (g_m3_net - bg) * 1.08 * p_gravel)
+                ai_unit_pred += diff_mat * (1.0 + profit_pct / 100.0)
+        except Exception:
+            ai_unit_pred = unit_price
 
     return {
         "symbol": symbol.upper(),
@@ -518,7 +516,6 @@ def render_voice_robot_interface(
         )
         st.session_state.robot_messages = [{"role": "assistant", "content": welcome, "spoken": welcome}]
 
-    # إعدادات الصوت الواقعي
     v_col1, v_col2 = st.columns([2, 1])
     with v_col1:
         voice_choice = st.selectbox(
@@ -538,7 +535,6 @@ def render_voice_robot_interface(
         "🎙️ التحدث بالصوت أو الكتابة الحرة للروبوت"
     ])
 
-    # --- التبويب الأول: إدخال كامل بالرمز والأبعاد والمواصفات داخل الروبوت ---
     with tab_manual_robot:
         r_c1, r_c2, r_c3 = st.columns([1, 2, 1.2])
         with r_c1:
@@ -598,7 +594,6 @@ def render_voice_robot_interface(
             st.session_state.robot_messages.append({"role": "user", "content": user_msg})
             st.session_state.robot_messages.append({"role": "assistant", "content": written, "spoken": spoken})
 
-    # --- التبويب الثاني: التحدث بالصوت أو الكتابة الحرة ---
     with tab_voice_robot:
         st.info(
             "💡 **تحدث بالمايكروفون أو اكتب جملة مباشرة مثل:**\n"
@@ -659,7 +654,6 @@ def render_voice_robot_interface(
                 )
             st.session_state.robot_messages.append({"role": "assistant", "content": written, "spoken": spoken})
 
-    # --- زر إضافة آخر نتيجة حسبها الروبوت إلى جدول الكميات الرسمي (BOQ) ---
     if "last_robot_result" in st.session_state:
         lr = st.session_state.last_robot_result
         if st.button(f"➕ إضافة نتيجة الروبوت ({lr['symbol']} - {lr['item'].split('(')[0].strip()}) إلى جدول الكميات الرسمي (BOQ)"):
@@ -686,7 +680,6 @@ def render_voice_robot_interface(
             })
             st.success(f"✅ تمت إضافة ({lr['symbol']}) إلى جدول الكميات الرسمي! يمكنك العودة إلى (الإدخال اليدوي الاعتيادي) في الأعلى لتصدير التقرير بصيغة PDF أو Excel أو AutoCAD.")
 
-    # --- عرض سجل المحادثة وتشغيل الصوت الواقعي لآخر رد ---
     st.divider()
     for idx, msg in enumerate(st.session_state.robot_messages):
         with st.chat_message(msg["role"], avatar="🤖" if msg["role"] == "assistant" else "👷"):
@@ -695,5 +688,8 @@ def render_voice_robot_interface(
                 spoken_text = msg.get("spoken", msg["content"])
                 audio_bytes, mime_type, engine_label = generate_realistic_voice(spoken_text, voice_id=voice_id)
                 if audio_bytes:
-                    st.audio(audio_bytes, format=mime_type, autoplay=True)
+                    try:
+                        st.audio(audio_bytes, format=mime_type, autoplay=True)
+                    except TypeError:
+                        st.audio(audio_bytes, format=mime_type)
                     st.caption(f"🔊 وضع الصوت النشط: {engine_label}")
