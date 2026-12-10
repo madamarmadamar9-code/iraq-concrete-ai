@@ -667,7 +667,6 @@ def _offline_guided_chat_step(user_msg, c, gov_df_ref, timeline_df_ref):
     # كشف الأرقام (كمية أو أبعاد)
     nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", txt)]
     if len(nums) >= 3:
-        # إذا ذكر 3 أرقام أو أكثر (مثلاً عدد + أبعاد أو طول × عرض × سمك)
         if len(nums) >= 4:
             cnt_v, d1_v, d2_v, d3_v = nums[0], nums[1], nums[2], nums[3]
             if d1_v > 10: d1_v /= 100.0
@@ -1203,12 +1202,27 @@ with col1:
     concrete_exec_mode = "الدليل القياسي العراقي الرسمي (الخلط الموقعي القياسي 100%)"
     ready_mix_plant_fee = 0.0
     include_rebar_in_concrete = False
-    c_kg_net, s_m3_net, g_m3_net = 400.0, 0.410, 0.820
-    custom_mix_ratio = "1:1.5:3"
-    fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
+    rebar_calc_mode = "التفريد الهندسي الدقيق من الأبعاد (BBS — حسب الكود والدليل القياسي)"
     rc_rebar_kg_m3 = 150.0
     rc_rebar_dia = 16
     rc_rebar_bar_len = 12.0
+    rc_spacing_cm = 15.0
+    rc_hook_cm = 19.2
+    rc_cover_cm = 4.0
+    rc_long_bars_cnt = 8
+    rc_tie_dia = 10
+    rc_tie_spacing_cm = 15.0
+    slab_mesh_layers = "طبقتين تسليح (سفلية + علوية)"
+    rebar_live_summary_slot = None
+    rc_rebar_net_ton = 0.0
+    rc_rebar_gross_ton = 0.0
+    rc_rebar_main_bars_12m = 0
+    rc_rebar_tie_bars_12m = 0
+    rc_rebar_detail_str = ""
+
+    c_kg_net, s_m3_net, g_m3_net = 400.0, 0.410, 0.820
+    custom_mix_ratio = "1:1.5:3"
+    fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 8.80, 10.0, 12.0, 2
     slab_beam_type = "سقوف مسلحة (قالب 8.25 م²/م³ - إنتاجية 10 م²/يوم)"
     upper_floor_slab = False
     spec_summary_ar = ""
@@ -1247,13 +1261,6 @@ with col1:
                 help="يُضاف هذا المبلغ إلى كلفة المواد الصافية (السمنت + الرمل + الحصى) من نشرة وزارة التخطيط."
             )
 
-        if "المسلحة" in item_choice:
-            include_rebar_in_concrete = st.checkbox(
-                "تضمين كلفة حديد التسليح والحدادة ضمن سعر المتر المكعب (فقرة خرسانة مسلحة شاملة)",
-                value=False,
-                help="اتركه غير مفعّل لتسعير الخرسانة والقالب فقط، أو فعّله لتسعير الخرسانة شاملة حديد التسليح."
-            )
-
         preset_c, preset_s, preset_g, preset_mix = concrete_grade_presets[concrete_grade]
         g_key = f"{item_choice}_{concrete_grade}"
 
@@ -1282,6 +1289,183 @@ with col1:
             default_fw_ratio, fw_reuse, fw_prod, fw_unskilled_per_crew = 2.75, 12.0, 10.0, 2
             default_rc_rebar = 0.0
 
+        rc_rebar_kg_m3 = float(default_rc_rebar)
+
+        if "المسلحة" in item_choice:
+            include_rebar_in_concrete = st.checkbox(
+                "تضمين كلفة حديد التسليح والحدادة ضمن سعر المتر المكعب (فقرة خرسانة مسلحة شاملة)",
+                value=False,
+                help="اتركه غير مفعّل لتسعير الخرسانة والقالب فقط، أو فعّله لتسعير الخرسانة شاملة حديد التسليح."
+            )
+
+            if include_rebar_in_concrete:
+                with st.container(border=True):
+                    st.markdown("**🔩 تفريد وتسعير حديد التسليح (الدليل القياسي العراقي والكود MBC 304):**")
+                    rebar_calc_mode = st.radio(
+                        "طريقة حساب حديد التسليح:",
+                        options=[
+                            "التفريد الهندسي الدقيق من الأبعاد (BBS — حسب الكود والدليل القياسي)",
+                            "النسبة القياسية التقريبية (كغم / م³)"
+                        ],
+                        horizontal=True,
+                        key=f"rb_mode_{item_choice}_{slab_beam_type}"
+                    )
+
+                    is_slab_only = ("السقوف" in item_choice and "جسور" not in slab_beam_type)
+                    is_beam_only = ("السقوف" in item_choice and "جسور" in slab_beam_type)
+                    def_dia_idx = 1 if is_slab_only else 2  # 12mm للسقوف، 16mm للأسس والأعمدة والجسور
+
+                    rb_r1_c1, rb_r1_c2 = st.columns(2)
+                    with rb_r1_c1:
+                        rc_rebar_dia = st.selectbox(
+                            "قطر الشيش الرئيسي (ملم)",
+                            options=[10, 12, 16, 20, 25, 32],
+                            index=def_dia_idx,
+                            key=f"rb_dia_inc_{item_choice}_{slab_beam_type}"
+                        )
+                    with rb_r1_c2:
+                        rc_rebar_bar_len = st.number_input(
+                            "طول الشيش القياسي بالسوق (متر)",
+                            min_value=6.0, max_value=18.0, value=12.0, step=1.0,
+                            key=f"rb_len_inc_{item_choice}_{slab_beam_type}"
+                        )
+
+                    if "التفريد الهندسي" in rebar_calc_mode:
+                        auto_hook_12d = round(12.0 * (rc_rebar_dia / 10.0), 1)
+                        auto_lap_45d = round(45.0 * (rc_rebar_dia / 10.0), 1)
+
+                        if "الأعمدة" in item_choice:
+                            rb_c1, rb_c2, rb_c3 = st.columns(3)
+                            with rb_c1:
+                                rc_long_bars_cnt = st.number_input(
+                                    "عدد الأشياش الطولية للعمود",
+                                    min_value=4, max_value=40, value=8, step=2,
+                                    key="rb_col_cnt"
+                                )
+                            with rb_c2:
+                                rc_hook_cm = st.number_input(
+                                    "طول التراكب / العكفة 45d (سم)",
+                                    min_value=0.0, max_value=250.0, value=auto_lap_45d, step=1.0,
+                                    key=f"rb_col_lap_{rc_rebar_dia}"
+                                )
+                            with rb_c3:
+                                rc_cover_cm = st.number_input(
+                                    "الغطاء الخرساني Cover (سم)",
+                                    min_value=2.0, max_value=10.0, value=4.0, step=0.5,
+                                    key="rb_col_cov"
+                                )
+
+                            rb_t1, rb_t2 = st.columns(2)
+                            with rb_t1:
+                                rc_tie_dia = st.selectbox(
+                                    "قطر الأتاري (ملم)",
+                                    options=[8, 10, 12],
+                                    index=1,
+                                    key="rb_col_tie_dia"
+                                )
+                            with rb_t2:
+                                rc_tie_spacing_cm = st.number_input(
+                                    "المسافة بين الأتاري (سم)",
+                                    min_value=5.0, max_value=40.0, value=15.0, step=2.5,
+                                    key="rb_col_tie_sp"
+                                )
+
+                        elif is_beam_only:
+                            rb_c1, rb_c2, rb_c3 = st.columns(3)
+                            with rb_c1:
+                                rc_long_bars_cnt = st.number_input(
+                                    "عدد الأشياش الطولية للجسر (علوي + سفلي)",
+                                    min_value=4, max_value=30, value=6, step=2,
+                                    key="rb_bm_cnt"
+                                )
+                            with rb_c2:
+                                rc_hook_cm = st.number_input(
+                                    "طول العكفة القياسية 12d (سم)",
+                                    min_value=0.0, max_value=150.0, value=auto_hook_12d, step=0.5,
+                                    key=f"rb_bm_hook_{rc_rebar_dia}"
+                                )
+                            with rb_c3:
+                                rc_cover_cm = st.number_input(
+                                    "الغطاء الخرساني Cover (سم)",
+                                    min_value=2.0, max_value=10.0, value=4.0, step=0.5,
+                                    key="rb_bm_cov"
+                                )
+
+                            rb_t1, rb_t2 = st.columns(2)
+                            with rb_t1:
+                                rc_tie_dia = st.selectbox(
+                                    "قطر الأتاري (ملم)",
+                                    options=[8, 10, 12],
+                                    index=1,
+                                    key="rb_bm_tie_dia"
+                                )
+                            with rb_t2:
+                                rc_tie_spacing_cm = st.number_input(
+                                    "المسافة بين الأتاري (سم)",
+                                    min_value=5.0, max_value=40.0, value=15.0, step=2.5,
+                                    key="rb_bm_tie_sp"
+                                )
+
+                        elif is_slab_only:
+                            rb_c1, rb_c2, rb_c3 = st.columns(3)
+                            with rb_c1:
+                                rc_spacing_cm = st.number_input(
+                                    "المسافة بين الأشياش (سم)",
+                                    min_value=5.0, max_value=45.0, value=15.0, step=2.5,
+                                    key="rb_sl_sp"
+                                )
+                            with rb_c2:
+                                rc_hook_cm = st.number_input(
+                                    "طول العكفة القياسية 12d (سم)",
+                                    min_value=0.0, max_value=100.0, value=auto_hook_12d, step=0.5,
+                                    key=f"rb_sl_hook_{rc_rebar_dia}"
+                                )
+                            with rb_c3:
+                                rc_cover_cm = st.number_input(
+                                    "الغطاء الخرساني Cover (سم)",
+                                    min_value=1.5, max_value=7.5, value=2.0, step=0.5,
+                                    key="rb_sl_cov"
+                                )
+                            slab_mesh_layers = st.selectbox(
+                                "نظام تسليح السقف",
+                                options=[
+                                    "طبقتين تسليح (سفلية + علوية)",
+                                    "طبقة واحدة سفلية (اتجاهين)"
+                                ],
+                                index=0,
+                                key="rb_sl_layers"
+                            )
+
+                        else:
+                            # الأسس المسلحة (شبكة تسليح بالاتجاهين)
+                            rb_c1, rb_c2, rb_c3 = st.columns(3)
+                            with rb_c1:
+                                rc_spacing_cm = st.number_input(
+                                    "المسافة بين الأشياش (سم)",
+                                    min_value=5.0, max_value=40.0, value=15.0, step=2.5,
+                                    key="rb_ft_sp"
+                                )
+                            with rb_c2:
+                                rc_hook_cm = st.number_input(
+                                    "طول العكفة القياسية 12d (سم)",
+                                    min_value=0.0, max_value=120.0, value=auto_hook_12d, step=0.5,
+                                    key=f"rb_ft_hook_{rc_rebar_dia}"
+                                )
+                            with rb_c3:
+                                rc_cover_cm = st.number_input(
+                                    "الغطاء الخرساني Cover (سم)",
+                                    min_value=4.0, max_value=12.0, value=7.5, step=0.5,
+                                    key="rb_ft_cov"
+                                )
+                    else:
+                        rc_rebar_kg_m3 = st.number_input(
+                            "نسبة التسليح القياسية (كغم / م³)",
+                            min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0,
+                            key=f"rb_ratio_inc_{item_choice}_{slab_beam_type}"
+                        )
+
+                    rebar_live_summary_slot = st.empty()
+
         with st.expander("🧪 تخصيص نسب الخلط ومكونات 1 م³ والقالب (حسب توجيهات المهندس المشرف)", expanded=False):
             mx1, mx2 = st.columns(2)
             with mx1:
@@ -1295,10 +1479,10 @@ with col1:
                 g_m3_net = st.number_input("الحصى الصافي (م³ / م³)", min_value=0.20, max_value=1.50, value=float(preset_g), step=0.01, format="%.2f", key=f"grv_{g_key}")
             with mx5:
                 fw_ratio = st.number_input("القالب (م² / م³)", min_value=0.0, max_value=25.0, value=float(default_fw_ratio), step=0.25, format="%.2f", key=f"fw_{item_choice}_{slab_beam_type}")
-            if "المسلحة" in item_choice:
+            if "المسلحة" in item_choice and not include_rebar_in_concrete:
                 rb_c1, rb_c2, rb_c3 = st.columns(3)
                 with rb_c1:
-                    rc_rebar_kg_m3 = st.number_input("نسبة التسليح (كغم/م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}")
+                    rc_rebar_kg_m3 = st.number_input("نسبة التسليح التقديرية (كغم/م³)", min_value=20.0, max_value=400.0, value=float(default_rc_rebar), step=5.0, key=f"rc_rb_{item_choice}_{slab_beam_type}")
                 with rb_c2:
                     rc_rebar_dia = st.selectbox("قطر الشيش (ملم)", options=[10, 12, 16, 20, 25, 32], index=2, key=f"rc_dia_{item_choice}")
                 with rb_c3:
@@ -1306,7 +1490,7 @@ with col1:
 
         grade_short = concrete_grade.split("(")[0].strip()
         mode_tag = "خرسانة جاهزة" if "جاهزة" in concrete_exec_mode else "دليل قياسي"
-        rebar_tag = " + مع الحديد" if ("المسلحة" in item_choice and include_rebar_in_concrete) else ""
+        rebar_tag = f" + مع الحديد (Ø{rc_rebar_dia} ملم)" if ("المسلحة" in item_choice and include_rebar_in_concrete) else ""
         spec_summary_ar = f"مقاومة {grade_short} | {mode_tag}{rebar_tag}"
         spec_summary_en = f"{grade_short} ({'Ready-Mix' if 'جاهزة' in concrete_exec_mode else 'Standard Guide'})"
 
@@ -1484,6 +1668,113 @@ with col1:
         vol_m3 = net_area_m2 * (thickness_cm / 100.0)
         dim_display_str = f"{length_m:.2f}m x {width_m:.2f}m x {thickness_cm:.1f}cm"
 
+    # ==========================================
+    # حساب التفريد الهندسي الدقيق لحديد التسليح (BBS) عند تفعيل مربع الاختيار
+    # ==========================================
+    if "المسلحة" in item_choice:
+        kg_per_m_main = (rc_rebar_dia ** 2) / 162.0
+        lap_len_m = 45.0 * (rc_rebar_dia / 1000.0)
+
+        if include_rebar_in_concrete and "التفريد الهندسي" in rebar_calc_mode:
+            cov_m = rc_cover_cm / 100.0
+            hook_m = rc_hook_cm / 100.0
+
+            if "الأعمدة" in item_choice:
+                col_h_exact = thickness_cm / 100.0
+                single_long_len = col_h_exact + hook_m
+                tot_long_m = count_num * rc_long_bars_cnt * single_long_len
+
+                core_w = max(0.05, width_m - 2.0 * cov_m)
+                core_d = max(0.05, length_m - 2.0 * cov_m)
+                tie_hook_m = max(0.075, 6.0 * (rc_tie_dia / 1000.0))
+                single_tie_len = 2.0 * (core_w + core_d) + 2.0 * tie_hook_m
+                ties_per_col = math.ceil(col_h_exact / max(0.02, rc_tie_spacing_cm / 100.0)) + 1
+                tot_tie_m = count_num * ties_per_col * single_tie_len
+                kg_per_m_tie = (rc_tie_dia ** 2) / 162.0
+
+                rc_rebar_net_ton = ((tot_long_m * kg_per_m_main) + (tot_tie_m * kg_per_m_tie)) / 1000.0
+                rc_rebar_gross_ton = rc_rebar_net_ton * 1.05
+                rc_rebar_kg_m3 = (rc_rebar_net_ton * 1000.0 / vol_m3) if vol_m3 > 0 else 0.0
+                rc_rebar_main_bars_12m = math.ceil((tot_long_m * 1.05) / rc_rebar_bar_len)
+                rc_rebar_tie_bars_12m = math.ceil((tot_tie_m * 1.05) / rc_rebar_bar_len)
+                rc_rebar_detail_str = (
+                    f"تفريد أعمدة: {rc_long_bars_cnt} شيش Ø{rc_rebar_dia} ملم (تراكب/عكفة {rc_hook_cm:.0f} سم) + "
+                    f"أتاري Ø{rc_tie_dia} ملم كل {rc_tie_spacing_cm:.0f} سم (غطاء {rc_cover_cm:.1f} سم) | "
+                    f"المكافئ: {rc_rebar_kg_m3:.1f} كغم/م³ | ~{rc_rebar_main_bars_12m} شيش رئيسي + {rc_rebar_tie_bars_12m} شيش أتاري ({rc_rebar_bar_len:.0f}م)"
+                )
+
+            elif "السقوف" in item_choice and "جسور" in slab_beam_type:
+                eff_span_m = max(0.20, length_m - 2.0 * cov_m)
+                raw_bar_m = eff_span_m + 2.0 * hook_m
+                n_laps = max(0, math.floor((raw_bar_m - 0.001) / rc_rebar_bar_len))
+                single_long_len = raw_bar_m + (n_laps * lap_len_m)
+                tot_long_m = count_num * rc_long_bars_cnt * single_long_len
+
+                core_w = max(0.05, width_m - 2.0 * cov_m)
+                core_h = max(0.05, (thickness_cm / 100.0) - 2.0 * cov_m)
+                tie_hook_m = max(0.075, 6.0 * (rc_tie_dia / 1000.0))
+                single_tie_len = 2.0 * (core_w + core_h) + 2.0 * tie_hook_m
+                ties_per_beam = math.ceil(eff_span_m / max(0.02, rc_tie_spacing_cm / 100.0)) + 1
+                tot_tie_m = count_num * ties_per_beam * single_tie_len
+                kg_per_m_tie = (rc_tie_dia ** 2) / 162.0
+
+                rc_rebar_net_ton = ((tot_long_m * kg_per_m_main) + (tot_tie_m * kg_per_m_tie)) / 1000.0
+                rc_rebar_gross_ton = rc_rebar_net_ton * 1.05
+                rc_rebar_kg_m3 = (rc_rebar_net_ton * 1000.0 / vol_m3) if vol_m3 > 0 else 0.0
+                rc_rebar_main_bars_12m = math.ceil((tot_long_m * 1.05) / rc_rebar_bar_len)
+                rc_rebar_tie_bars_12m = math.ceil((tot_tie_m * 1.05) / rc_rebar_bar_len)
+                rc_rebar_detail_str = (
+                    f"تفريد جسور: {rc_long_bars_cnt} شيش Ø{rc_rebar_dia} ملم (عكفة {rc_hook_cm:.1f} سم) + "
+                    f"أتاري Ø{rc_tie_dia} ملم كل {rc_tie_spacing_cm:.0f} سم (غطاء {rc_cover_cm:.1f} سم) | "
+                    f"المكافئ: {rc_rebar_kg_m3:.1f} كغم/م³ | ~{rc_rebar_main_bars_12m} شيش رئيسي + {rc_rebar_tie_bars_12m} شيش أتاري"
+                )
+
+            else:
+                # الأسس المسلحة أو السقوف المسلحة (شبكة تسليح بالاتجاهين)
+                eff_l = max(0.20, length_m - 2.0 * cov_m)
+                eff_w = max(0.20, width_m - 2.0 * cov_m)
+                sp_m = max(0.02, rc_spacing_cm / 100.0)
+
+                n_bars_dir1 = math.ceil(eff_w / sp_m) + 1
+                raw_len_1 = eff_l + 2.0 * hook_m
+                laps_1 = max(0, math.floor((raw_len_1 - 0.001) / rc_rebar_bar_len))
+                bar_cut_1 = raw_len_1 + (laps_1 * lap_len_m)
+
+                n_bars_dir2 = math.ceil(eff_l / sp_m) + 1
+                raw_len_2 = eff_w + 2.0 * hook_m
+                laps_2 = max(0, math.floor((raw_len_2 - 0.001) / rc_rebar_bar_len))
+                bar_cut_2 = raw_len_2 + (laps_2 * lap_len_m)
+
+                layers_mult = 2.0 if ("السقوف" in item_choice and "طبقتين" in slab_mesh_layers) else 1.0
+                tot_mesh_m = count_num * layers_mult * ((n_bars_dir1 * bar_cut_1) + (n_bars_dir2 * bar_cut_2))
+
+                rc_rebar_net_ton = (tot_mesh_m * kg_per_m_main) / 1000.0
+                rc_rebar_gross_ton = rc_rebar_net_ton * 1.05
+                rc_rebar_kg_m3 = (rc_rebar_net_ton * 1000.0 / vol_m3) if vol_m3 > 0 else 0.0
+                rc_rebar_main_bars_12m = math.ceil((tot_mesh_m * 1.05) / rc_rebar_bar_len)
+                rc_rebar_tie_bars_12m = 0
+                layer_txt = "طبقتين" if layers_mult == 2.0 else "شبكة اتجاهين"
+                rc_rebar_detail_str = (
+                    f"تفريد ({layer_txt}): Ø{rc_rebar_dia} ملم كل {rc_spacing_cm:.0f} سم | عكفة {rc_hook_cm:.1f} سم | غطاء {rc_cover_cm:.1f} سم | "
+                    f"المكافئ: {rc_rebar_kg_m3:.1f} كغم/م³ | ~{rc_rebar_main_bars_12m} شيش ({rc_rebar_bar_len:.0f}م)"
+                )
+        else:
+            rc_rebar_net_ton = (vol_m3 * rc_rebar_kg_m3) / 1000.0
+            rc_rebar_gross_ton = rc_rebar_net_ton * 1.05
+            rc_rebar_main_bars_12m = math.ceil((rc_rebar_gross_ton * 1000.0) / (kg_per_m_main * rc_rebar_bar_len))
+            rc_rebar_tie_bars_12m = 0
+            rc_rebar_detail_str = (
+                f"نسبة قياسية ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5% = {rc_rebar_gross_ton:.3f} طن | "
+                f"~{rc_rebar_main_bars_12m} شيش قطر {rc_rebar_dia} ملم × {rc_rebar_bar_len:.0f} م)"
+            )
+
+        if rebar_live_summary_slot is not None:
+            rebar_live_summary_slot.info(
+                f"📊 **خلاصة الحديد المحسوبة:** الوزن الصافي **{rc_rebar_net_ton:.3f} طن** | "
+                f"مع الهدر القياسي 5% = **{rc_rebar_gross_ton:.3f} طن** ({rc_rebar_kg_m3:.1f} كغم/م³)\n\n"
+                f"📐 {rc_rebar_detail_str}"
+            )
+
 with col2:
     st.header("3️⃣ التسعير القياسي وتحليل المواد والكادر")
     
@@ -1529,10 +1820,9 @@ with col2:
             _tot_bars_preview = math.ceil(((count_num * length_m) * 1.05) / rebar_bar_len)
             _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | {_tot_bars_preview} شيش ({rebar_dia} ملم)"
         else:
-            _tot_ton_preview = ((vol_m3 * rc_rebar_kg_m3) / 1000.0) * 1.05
-            _kg_per_m_rc = (rc_rebar_dia ** 2) / 162.0
-            _tot_bars_preview = math.ceil((_tot_ton_preview * 1000.0) / (_kg_per_m_rc * rc_rebar_bar_len))
-            _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | ~{_tot_bars_preview} شيش ({rc_rebar_dia} ملم)"
+            _tot_ton_preview = rc_rebar_gross_ton
+            _ties_txt = f" + {rc_rebar_tie_bars_12m} أتاري" if rc_rebar_tie_bars_12m > 0 else ""
+            _rebar_delta_txt = f"السعر: {p_rebar/1000:,.0f} د/كغم | ~{rc_rebar_main_bars_12m} شيش ({rc_rebar_dia} ملم){_ties_txt}"
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("السمنت المقاوم", f"{p_cement_res:,.0f} د/طن")
@@ -1615,18 +1905,20 @@ with col2:
             ]
 
         if "المسلحة" in item_choice:
-            est_rebar_ton = ((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05
-            est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((rc_rebar_dia ** 2) / 162.0) * rc_rebar_bar_len))
+            est_rebar_ton = rc_rebar_gross_ton
             rebar_mat_only = (est_rebar_ton * p_rebar) + (est_rebar_ton * 11.0 * 2000.0)
 
             if include_rebar_in_concrete:
                 mat_cost += rebar_mat_only
                 materials_breakdown.append(
-                    f"✅ حديد التسليح المضمّن ({rc_rebar_kg_m3:.0f} كغم/م³ + هدر 5% = **{est_rebar_ton:.3f} طن** / ~{est_rebar_bars} شيش قطر {rc_rebar_dia} ملم): **{rebar_mat_only:,.0f} د.ع**"
+                    f"✅ حديد التسليح المضمّن (**{est_rebar_ton:.3f} طن** مع هدر 5% وسيم التربيط | {rc_rebar_detail_str}): **{rebar_mat_only:,.0f} د.ع**"
+                )
+                trucks_info.append(
+                    f"تريلة نقل حديد التسليح (سعة 25 طن): **{math.ceil(est_rebar_ton / 25.0)} سيارة**"
                 )
             else:
                 materials_breakdown.append(
-                    f"ℹ️ حديد التسليح التقديري (غير مضمّن بالسعر — يُسعّر بفقرة مستقلة): **{est_rebar_ton:.3f} طن** (~**{est_rebar_bars} شيش** قطر {rc_rebar_dia} ملم × {rc_rebar_bar_len:.0f} م)"
+                    f"ℹ️ حديد التسليح التقديري (غير مضمّن بالسعر — يُسعّر بفقرة مستقلة): **{est_rebar_ton:.3f} طن** (~**{rc_rebar_main_bars_12m} شيش** قطر {rc_rebar_dia} ملم × {rc_rebar_bar_len:.0f} م)"
                 )
 
         sk_std = fw_days_exact * (1.0 + extra_skilled / num_crews) + pour_days_exact * (1.0 + extra_skilled / num_crews)
@@ -1642,7 +1934,7 @@ with col2:
         labor_rows_detailed.append((f"عامل غير ماهر (قالب + صب: {un_tot:.2f} يوم قياسي)", un_tot, w_unskilled))
 
         if "المسلحة" in item_choice and include_rebar_in_concrete:
-            r_days_exact = (((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05) / 0.5
+            r_days_exact = rc_rebar_gross_ton / 0.5
             labor_rows_detailed.append((f"كادر الحدادة والتسليح القياسي ({r_days_exact:.2f} يوم قياسي)", r_days_exact, (w_skilled + 4.0 * w_unskilled)))
 
     else:
@@ -1959,8 +2251,8 @@ with col2:
                 + (g_m3_net - bg) * 1.08 * p_gravel
             )
             ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
-            if "المسلحة" in item_choice and include_rebar_in_concrete:
-                rb_ton_u = (rc_rebar_kg_m3 / 1000.0) * 1.05
+            if "المسلحة" in item_choice and include_rebar_in_concrete and final_qty > 0:
+                rb_ton_u = rc_rebar_gross_ton / final_qty
                 rb_mat_u = rb_ton_u * (p_rebar + 11.0 * 2000.0)
                 rb_lab_u = (rb_ton_u / 0.5) * (w_skilled + 4.0 * w_unskilled + w_engineer + w_admin + total_guards_per_day * w_guard)
                 ai_unit_pred += (rb_mat_u + rb_lab_u) * (1.0 + profit_pct / 100.0)
@@ -2232,7 +2524,6 @@ with tab_ai:
 
     st.markdown("---")
 
-    # تجميع السياق الهندسي الحي لتمريره لكلا الوضعين
     live_ctx = {
         "item_choice": item_choice,
         "spec_summary_ar": spec_summary_ar,
@@ -2287,7 +2578,6 @@ with tab_ai:
                 st.session_state.chat_wizard_state = {"building": None, "gov": None, "item": None, "qty": None}
                 st.rerun()
 
-        # أزرار بداية سريعة لتسهيل المحادثة بلمسة واحدة
         qb1, qb2, qb3 = st.columns(3)
         quick_prompt_clicked = None
         with qb1:
@@ -2300,7 +2590,6 @@ with tab_ai:
             if st.button("📐 افحص الفقرة الحالية بالكود", key="qp_code"):
                 quick_prompt_clicked = f"افحصلي فقرة {item_choice} الحالية ({dim_display_str}) حسب الكود الإنشائي العراقي"
 
-        # عرض سجل المحادثة
         for msg in st.session_state.ai_chat_history:
             avatar_icon = "👷" if msg["role"] == "user" else "🏛️"
             with st.chat_message(msg["role"], avatar=avatar_icon):
