@@ -484,6 +484,41 @@ def audit_iraqi_structural_code(
     return warnings_list, passed_list, code_specs
 
 
+def _call_gemini_smart_endpoint(api_key, payload_dict):
+    clean_key = api_key.strip().strip('"').strip("'")
+    if clean_key.startswith("AQ."):
+        urls = [
+            f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key={clean_key}",
+            f"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key={clean_key}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={clean_key}"
+        ]
+    else:
+        urls = [
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={clean_key}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={clean_key}"
+        ]
+
+    last_err = None
+    body = json.dumps(payload_dict).encode("utf-8")
+    for url in urls:
+        try:
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+        except urllib.error.HTTPError as he:
+            err_detail = he.read().decode("utf-8", errors="ignore")
+            last_err = f"HTTP {he.code}: {err_detail[:180]}"
+        except Exception as ex:
+            last_err = str(ex)
+    raise RuntimeError(last_err or "Unknown Gemini API Error")
+
+
 def run_hybrid_ai_consultant(provider, api_key, user_question, context_data):
     c = context_data
     offline_report = f"""### 📋 التقرير الهندسي والتدقيق المالي (المحرك القياسي والكود العراقي)
@@ -548,15 +583,11 @@ def run_hybrid_ai_consultant(provider, api_key, user_question, context_data):
 """
     try:
         if "Gemini" in provider:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key.strip()}"
-            body = json.dumps({
-                "contents": [{"parts": [{"text": system_prompt + "\n\n" + user_payload}]}]
-            }).encode("utf-8")
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                ans = data["candidates"][0]["content"]["parts"][0]["text"]
-                return ans, "Google Gemini 2.5 Flash (مربوط بالمحرك القياسي العراقي)"
+            ans = _call_gemini_smart_endpoint(
+                api_key,
+                {"contents": [{"parts": [{"text": system_prompt + "\n\n" + user_payload}]}]}
+            )
+            return ans, "Google Gemini 2.5 Flash (مربوط بالمحرك القياسي العراقي)"
 
     except Exception as e:
         fallback_note = f"> ⚠️ **تنبيه الاتصال:** تعذر الاتصال بخادم Google Gemini بسبب عدم توفر الإنترنت أو عدم صلاحية المفتاح (`{e}`)، لذا تم التبديل تلقائياً إلى **المحرك المحلي المدمج بدون إنترنت**:\n\n"
@@ -600,16 +631,14 @@ def run_interactive_chat_turn(provider, api_key, user_msg, chat_history, context
             })
 
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key.strip()}"
-            body = json.dumps({
-                "systemInstruction": {"parts": [{"text": sys_instruction}]},
-                "contents": contents_payload
-            }).encode("utf-8")
-            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                ans = data["candidates"][0]["content"]["parts"][0]["text"]
-                return ans, "Google Gemini 2.5 Flash (محادثة تفاعلية حية)"
+            ans = _call_gemini_smart_endpoint(
+                api_key,
+                {
+                    "systemInstruction": {"parts": [{"text": sys_instruction}]},
+                    "contents": contents_payload
+                }
+            )
+            return ans, "Google Gemini 2.5 Flash (محادثة تفاعلية حية)"
         except Exception as e:
             err_prefix = f"> ⚠️ **ملاحظة:** تعذر الاتصال بخادم Gemini (`{e}`)، تم الرد عبر **المساعد التفاعلي المدمج بدون إنترنت**:\n\n"
             reply_off = _offline_guided_chat_step(user_msg, c, gov_df_ref, timeline_df_ref)
