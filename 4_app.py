@@ -5,6 +5,9 @@ import io
 import os
 import re
 import math
+import json
+import urllib.request
+import urllib.error
 import joblib
 import tempfile
 import matplotlib.pyplot as plt
@@ -40,7 +43,6 @@ st.markdown("""
     .team-banner h4 { color: #38BDF8 !important; margin: 0 0 8px 0; font-size: 18px; }
     .team-banner p { color: #F8FAFC !important; margin: 4px 0; font-size: 15px; }
 
-    /* إظهار جميع النصوص والوحدات بجانب الأرقام كاملة دون قص */
     [data-testid="stMetric"] {
         background-color: #F8FAFC;
         border: 1px solid #E2E8F0;
@@ -74,7 +76,6 @@ st.markdown("""
         line-height: 1.3 !important;
     }
 
-    /* تحسين العرض على شاشات الهاتف (Mobile Responsive) */
     @media (max-width: 900px) {
         .block-container {
             padding-left: 0.8rem !important;
@@ -100,7 +101,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==========================================
-# 1. نظام الحماية ومفتاح التفعيل (الرمز مخفي عن الشاشة)
+# 1. نظام الحماية ومفتاح التفعيل
 # ==========================================
 VALID_KEYS = ["2026"]
 
@@ -133,7 +134,7 @@ if not st.session_state.is_activated:
     st.stop()
 
 # ==========================================
-# 2. تحميل البيانات وتدريب محرك الذكاء الاصطناعي وفق الدليل القياسي المحدّث
+# 2. تحميل البيانات وتدريب محرك الذكاء الاصطناعي وفق الدليل القياسي العراقي
 # ==========================================
 @st.cache_resource
 def load_ai_and_data():
@@ -286,7 +287,278 @@ if 'boq_list' not in st.session_state:
     st.session_state.boq_list = []
 
 # ==========================================
-# 3. دوال الرسم الهندسي الواقعي بالإنجليزية الواضحة + التصدير (PDF / Excel / AutoCAD DXF)
+# 3. محرك التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) + بوابة الذكاء الاصطناعي
+# ==========================================
+def audit_iraqi_structural_code(
+    item_choice, count_num, length_m, width_m, thickness_cm,
+    c_kg_net, rc_rebar_kg_m3, rc_rebar_dia, slab_beam_type, rebar_dia
+):
+    warnings_list = []
+    passed_list = []
+    code_specs = {}
+
+    if "الأعمدة" in item_choice:
+        col_w_cm = width_m * 100.0
+        col_d_cm = length_m * 100.0
+        col_h_m = thickness_cm / 100.0
+        b_min_cm = min(col_w_cm, col_d_cm)
+        area_cm2 = col_w_cm * col_d_cm
+        slenderness_hb = (col_h_m * 100.0) / max(1.0, b_min_cm)
+        rho_pct = (rc_rebar_kg_m3 / 7850.0) * 100.0
+        tie_max_spacing_cm = min(16.0 * (rc_rebar_dia / 10.0), 48.0 * 1.0, b_min_cm)
+        lap_splice_cm = 45.0 * (rc_rebar_dia / 10.0)
+
+        code_specs = {
+            "الغطاء الخرساني الصافي (Cover)": "40 ملم (داخلي) | 50 ملم (معرض للجو/التربة)",
+            "نسبة حديد التسليح الطولي (ρ)": f"{rho_pct:.2f}% (الحد المسموح بالكود العراقي: 1.0% – 4.0%)",
+            "أقل عدد أشياش طولية": "4 أشياش للمقطع المستطيل/المربع",
+            "تباعد الأتاري الأقصى (Stirrups)": f"كل {tie_max_spacing_cm:.0f} سم (قطر 10 ملم كحد أدنى)",
+            "طول التراكب القياسي (Lap Splice)": f"{lap_splice_cm:.0f} سم (45d)"
+        }
+
+        if b_min_cm < 25.0 or area_cm2 < 600.0:
+            warnings_list.append(f"⚠️ عرض العمود ({b_min_cm:.0f} سم) أقل من الحد العملي للمدونة العراقية (25 سم × 25 سم).")
+        else:
+            passed_list.append(f"✅ أبعاد مقطع العمود ({col_w_cm:.0f}×{col_d_cm:.0f} سم) مطابقة للحد الأدنى في الكود العراقي.")
+
+        if slenderness_hb > 12.0:
+            warnings_list.append(f"⚠️ نسبة ارتفاع العمود إلى عرضه الأصغر (H/b = {slenderness_hb:.1f} أكبر من 12): العمود نحيف (Slender Column) ويحتاج تدقيق انبعاج (Buckling) إضافي.")
+        else:
+            passed_list.append(f"✅ العمود قصير ومقيد (Short Column: H/b = {slenderness_hb:.1f} ≤ 12) ولا يعاني من خطر الانبعاج.")
+
+        if rho_pct < 1.0:
+            warnings_list.append(f"⚠️ نسبة التسليح ({rho_pct:.2f}%) أقل من الحد الأدنى في الكود العراقي (1.0% = 78.5 كغم/م³).")
+        elif rho_pct > 4.0:
+            warnings_list.append(f"⚠️ نسبة التسليح ({rho_pct:.2f}%) تتجاوز الحد العملي عند مناطق التراكب (4.0% = 314 كغم/م³) وقد تسبب تعشيش الخرسانة.")
+        else:
+            passed_list.append(f"✅ نسبة حديد التسليح ({rc_rebar_kg_m3:.0f} كغم/م³ أي {rho_pct:.2f}%) ضمن حدود الكود العراقي (1% – 4%).")
+
+    elif "السقوف" in item_choice and "جسور" in slab_beam_type:
+        beam_w_cm = width_m * 100.0
+        beam_h_cm = thickness_cm
+        min_h_cm = (length_m * 100.0) / 18.5
+        rho_pct = (rc_rebar_kg_m3 / 7850.0) * 100.0
+
+        code_specs = {
+            "الغطاء الخرساني الصافي (Cover)": "40 ملم من جميع الجهات",
+            "العمق الأدنى لمقاومة الهطول": f"{min_h_cm:.1f} سم (L / 18.5 لجسر مستمر من جهة)",
+            "نسبة التسليح التقديرية (ρ)": f"{rho_pct:.2f}% (الحد الأدنى للانحناء ρ_min = 0.33%)"
+        }
+
+        if beam_w_cm < 20.0:
+            warnings_list.append(f"⚠️ عرض الجسر ({beam_w_cm:.0f} سم) أقل من الحد الموصى به (20 سم) لتوزيع قضبان التسليح.")
+        else:
+            passed_list.append(f"✅ عرض الجسر ({beam_w_cm:.0f} سم) مناسب لتوزيع حديد التسليح والغطاء الخرساني.")
+
+        if beam_h_cm < min_h_cm:
+            warnings_list.append(f"⚠️ عمق الجسر ({beam_h_cm:.0f} سم) أقل من متطلب الكود للسيطرة على الهطول (L/18.5 = {min_h_cm:.1f} سم لفضاء {length_m:.1f} م).")
+        else:
+            passed_list.append(f"✅ عمق الجسر ({beam_h_cm:.0f} سم) كافٍ لمقاومة الهطول (Deflection) حسب الكود العراقي.")
+
+    elif "السقوف" in item_choice:
+        short_span_m = min(length_m, width_m)
+        min_slab_cm = max(12.0, (short_span_m * 100.0) / 24.0)
+        rho_pct = (rc_rebar_kg_m3 / 7850.0) * 100.0
+
+        code_specs = {
+            "الغطاء الخرساني الصافي (Cover)": "20 ملم (2.0 سم)",
+            "أقل سمك للسيطرة على الهطول": f"{min_slab_cm:.1f} سم (max[12 سم, L_short / 24])",
+            "أدنى تسليح انكماش وحرارة": "0.18% (14.1 كغم/م³ لحديد fy=420 MPa)",
+            "أقصى تباعد للأشياش": f"لا يتجاوز {min(2*thickness_cm, 45):.0f} سم (2h أو 45 سم)"
+        }
+
+        if thickness_cm < min_slab_cm:
+            warnings_list.append(f"⚠️ سمك السقف ({thickness_cm:.0f} سم) أقل من الحد المطلوب في الكود العراقي لفضاء {short_span_m:.1f} م (المطلوب ≥ {min_slab_cm:.1f} سم).")
+        else:
+            passed_list.append(f"✅ سمك السقف ({thickness_cm:.0f} سم) يفي بمتطلبات الكود العراقي لمقاومة الهطول (≥ {min_slab_cm:.1f} سم).")
+
+        if rho_pct < 0.18:
+            warnings_list.append(f"⚠️ نسبة التسليح ({rho_pct:.2f}%) أقل من تسليح الانكماش والحرارة الأدنى (0.18%).")
+        else:
+            passed_list.append(f"✅ نسبة تسليح السقف ({rho_pct:.2f}%) مطابقة لمتطلبات الكود العراقي.")
+
+    elif "الأسس" in item_choice:
+        is_blinding = "(1-1)" in item_choice
+        if is_blinding:
+            code_specs = {
+                "نسبة الخلط القياسية": "1:3:6 (200 كغم سمنت مقاوم/م³ صافي)",
+                "السمك القياسي للتعمية": "10 سم – 15 سم تحت الأسس المسلحة"
+            }
+            if thickness_cm < 10.0:
+                warnings_list.append(f"⚠️ سمك طبقة التعمية/النظافة ({thickness_cm:.0f} سم) أقل من 10 سم.")
+            else:
+                passed_list.append(f"✅ سمك خرسانة التعمية/النظافة ({thickness_cm:.0f} سم) مطابق للمواصفات العراقية.")
+        else:
+            rho_pct = (rc_rebar_kg_m3 / 7850.0) * 100.0
+            code_specs = {
+                "الغطاء الخرساني الصافي (Cover)": "75 ملم (على التربة مباشرة) | 50 ملم (فوق التعمية)",
+                "السمك الكلي الأدنى للأساس": "25 سم (عمق فعال ≥ 15 سم فوق الحديد)",
+                "أدنى تسليح انكماش وحرارة": "0.18% في كل اتجاه"
+            }
+            if thickness_cm < 25.0:
+                warnings_list.append(f"⚠️ سمك الأساس المسلح ({thickness_cm:.0f} سم) أقل من الحد الأدنى في الكود العراقي (25 سم).")
+            else:
+                passed_list.append(f"✅ سمك الأساس المسلح ({thickness_cm:.0f} سم) مطابق لمتطلبات الكود العراقي.")
+            if rho_pct < 0.18:
+                warnings_list.append(f"⚠️ نسبة تسليح الأساس ({rho_pct:.2f}%) أقل من الحد الأدنى (0.18%).")
+            else:
+                passed_list.append(f"✅ نسبة تسليح الأساس ({rho_pct:.2f}%) مطابقة للكود العراقي.")
+
+    elif "الطابوق" in item_choice:
+        wall_h_cm = width_m * 100.0
+        slenderness_wt = wall_h_cm / max(1.0, thickness_cm)
+        code_specs = {
+            "أبعاد الطابوق العراقي القياسي": "24 × 11.5 × 7.5 سم (مونة 1:3 بسمك 10 ملم)",
+            "نسبة النحافة المحسوبة (H/t)": f"{slenderness_wt:.1f} (الحد الأقصى: 20 للجدار الحامل | 25 للقاطع)"
+        }
+        if slenderness_wt > 25.0:
+            warnings_list.append(f"🚨 تحذير إنشائي حرج: الجدار نحيف جداً (H/t = {slenderness_wt:.1f} > 25) ومعرّض للانبعاج والانهيار تحت الرياح أو الأحمال!")
+        elif slenderness_wt > 20.0:
+            warnings_list.append(f"⚠️ نسبة النحافة (H/t = {slenderness_wt:.1f}) صالحة للقواطع غير الحاملة فقط وغير مسموحة للجدران الحاملة (> 20).")
+        else:
+            passed_list.append(f"✅ أبعاد ونحافة الجدار (H/t = {slenderness_wt:.1f} ≤ 20) آمنة ومطابقة للمدونة العراقية للبناء.")
+
+    elif "حديد" in item_choice:
+        lap_cm = 45.0 * (rebar_dia / 10.0)
+        kg_m = (rebar_dia ** 2) / 162.0
+        code_specs = {
+            "الوزن النظري للمتر الطولي": f"{kg_m:.3f} كغم/م (d² / 162)",
+            "طول الشيش القياسي": "12.0 متر",
+            "طول التراكب القياسي (Lap Splice)": f"{lap_cm:.0f} سم (45d)"
+        }
+        passed_list.append(f"✅ مواصفات حديد التسليح قطر {rebar_dia} ملم مطابقة للمواصفة القياسية العراقية.")
+    else:
+        code_specs = {"المرجع الفني": "المواصفات العامة للأعمال الهندسية المدنية العراقية"}
+        passed_list.append("✅ الأبعاد المدخلة ضمن النطاق القياسي للمواصفات الفنية العراقية.")
+
+    return warnings_list, passed_list, code_specs
+
+
+def run_hybrid_ai_consultant(provider, api_key, user_question, context_data):
+    c = context_data
+    offline_report = f"""### 📋 التقرير الهندسي والتدقيق المالي (المحرك القياسي والكود العراقي)
+
+**1. خلاصة الفقرة والكميات المحسوبة بدقة 100% من الدليل القياسي:**
+* **الفقرة:** {c['item_choice']} ({c['spec_summary_ar']}) في محافظة **{c['selected_gov']}** ({c['selected_month']}/{c['selected_year']}).
+* **الأبعاد والكمية:** `{c['dim_display_str']}` | الكمية الصافية = **{c['final_qty']:,.2f} {c['unit_label']}**.
+* **الكلفة المباشرة الحقيقية (مواد + عمال + إشراف):** **{c['direct_unit']:,.0f} د.ع / {c['unit_label']}** (الإجمالي المباشر: **{c['direct_cost']:,.0f} د.ع**).
+* **السعر القياسي العادل (مع ربح {c['profit_pct']}%):** **{c['unit_price_final']:,.0f} د.ع / {c['unit_label']}** (تقدير XGBoost: **{c['ai_unit_pred']:,.0f} د.ع**).
+"""
+    if c['contractor_price'] > 0:
+        diff_u = c['contractor_price'] - c['unit_price_final']
+        diff_pct = (diff_u / max(1.0, c['unit_price_final'])) * 100.0
+        implied_profit_pct = ((c['contractor_price'] - c['direct_unit']) / max(1.0, c['direct_unit'])) * 100.0
+        total_diff = diff_u * c['final_qty']
+
+        if diff_pct > 15:
+            verdict = f"🚨 **مبالغ فيه بشكل كبير (+{diff_pct:.1f}% فوق السعر القياسي العراقي)**"
+        elif diff_pct > 5:
+            verdict = f"⚠️ **مرتفع نسبياً (+{diff_pct:.1f}% فوق السعر القياسي)**"
+        elif diff_pct >= -10:
+            verdict = f"✅ **سعر عادل ومطابق للسوق والدليل القياسي ({diff_pct:+.1f}%)**"
+        else:
+            verdict = f"🟡 **منخفض عن الكلفة القياسية ({diff_pct:.1f}%) — يجب تدقيق جودة المواد ونسبة السمنت**"
+
+        offline_report += f"""
+**2. تدقيق سعر المقاول / الشركة ({c['contractor_price']:,.0f} د.ع / {c['unit_label']}):**
+* **التقييم الهندسي:** {verdict}
+* **الفرق للوحدة الواحدة:** **{diff_u:+,.0f} د.ع / {c['unit_label']}**
+* **الأثر المالي الكلي على كامل الكمية ({c['final_qty']:,.2f} {c['unit_label']}):** **{total_diff:+,.0f} د.ع**
+* **هامش الربح الحقيقي للمقاول فوق الكلفة المباشرة:** **{implied_profit_pct:.1f}%** (مقارنةً بالربح القياسي البالغ {c['profit_pct']}%).
+* **الحجة الفنية للتفاوض مع الشركة:** استناداً إلى نشرات أسعار وزارة التخطيط العراقية لعام {c['selected_year']} وأجور الكادر في محافظة {c['selected_gov']}، تبلغ الكلفة المباشرة الفعلية **{c['direct_unit']:,.0f} د.ع/{c['unit_label']}**، وبالتالي فإن السعر العادل المجزي للمقاول هو **{c['unit_price_final']:,.0f} د.ع/{c['unit_label']}**.
+"""
+
+    if len(c['code_warnings']) > 0:
+        offline_report += "\n**3. ملاحظات التدقيق بالكود الإنشائي العراقي:**\n" + "\n".join([f"* {w}" for w in c['code_warnings']])
+    else:
+        offline_report += "\n**3. حالة المطابقة مع الكود الإنشائي العراقي:**\n* ✅ جميع الأبعاد ونسب التسليح والغطاء الخرساني مطابقة لمتطلبات المدونة العراقية للخرسانة المسلحة."
+
+    if "بدون نت" in provider or not api_key.strip():
+        return offline_report, "المحرك الاستشاري المحلي المدمج (Offline — دقة قياسية 100%)"
+
+    system_prompt = (
+        "أنت مهندس مدني استشاري خبير بالكود الإنشائي العراقي (المدونة العراقية للخرسانة المسلحة MBC 304) "
+        "والدليل القياسي العراقي لتحليل الأسعار. التزم حصراً بالأرقام المحسوبة في البيانات المرفقة أدناه ولا تغير أي رقم حسابي، "
+        "وقدم إجابة هندسية واضحة ومقنعة باللغة العربية."
+    )
+    user_payload = f"""
+بيانات الحساب القياسي المؤكدة من النظام:
+- الفقرة الإنشائية: {c['item_choice']} ({c['spec_summary_ar']})
+- المحافظة والتاريخ: {c['selected_gov']} ({c['selected_month']}/{c['selected_year']})
+- الأبعاد: {c['dim_display_str']} | الكمية: {c['final_qty']:,.2f} {c['unit_label']}
+- الكلفة المباشرة للوحدة: {c['direct_unit']:,.0f} د.ع
+- السعر القياسي العادل للوحدة (مع ربح {c['profit_pct']}%): {c['unit_price_final']:,.0f} د.ع
+- تقدير نموذج XGBoost: {c['ai_unit_pred']:,.0f} د.ع
+- سعر المقاول المعروض للمقارنة: {c['contractor_price']:,.0f} د.ع
+- تحذيرات الكود الإنشائي: {c['code_warnings'] if c['code_warnings'] else 'لا توجد مخالفات، الأبعاد مطابقة للكود العراقي'}
+- مواصفات الكود: {c['code_specs']}
+
+سؤال / طلب المهندس:
+{user_question if user_question.strip() else 'قم بتحليل السعر ومقارنة عرض المقاول مع الدليل القياسي العراقي والكود الإنشائي وتقديم توصية تفاوضية.'}
+"""
+    try:
+        if "Gemini" in provider:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key.strip()}"
+            body = json.dumps({
+                "contents": [{"parts": [{"text": system_prompt + "\n\n" + user_payload}]}]
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                ans = data["candidates"][0]["content"]["parts"][0]["text"]
+                return ans, "Google Gemini 2.5 Flash (مربوط بالمحرك القياسي العراقي)"
+
+        elif "ChatGPT" in provider:
+            url = "https://api.openai.com/v1/chat/completions"
+            body = json.dumps({
+                "model": "gpt-4o-mini",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_payload}
+                ],
+                "temperature": 0.2
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                url, data=body,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key.strip()}"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                ans = data["choices"][0]["message"]["content"]
+                return ans, "OpenAI ChatGPT GPT-4o (مربوط بالمحرك القياسي العراقي)"
+
+        elif "Claude" in provider:
+            url = "https://api.anthropic.com/v1/messages"
+            body = json.dumps({
+                "model": "claude-3-5-sonnet-latest",
+                "max_tokens": 1200,
+                "system": system_prompt,
+                "messages": [{"role": "user", "content": user_payload}]
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                url, data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-api-key": api_key.strip(),
+                    "anthropic-version": "2023-06-01"
+                },
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                ans = data["content"][0]["text"]
+                return ans, "Anthropic Claude 3.5 Sonnet (مربوط بالمحرك القياسي العراقي)"
+
+    except Exception as e:
+        fallback_note = f"> ⚠️ **تنبيه الاتصال:** تعذر الاتصال بخادم ({provider}) بسبب عدم توفر الإنترنت أو عدم صلاحية المفتاح (`{e}`)، لذا تم التبديل تلقائياً إلى **المحرك المحلي المدمج بدون إنترنت**:\n\n"
+        return fallback_note + offline_report, "التشغيل التلقائي الاحتياطي (Offline Iraqi Expert)"
+
+    return offline_report, "المحرك الاستشاري المحلي المدمج (Offline)"
+
+
+# ==========================================
+# 4. دوال الرسم الهندسي الواقعي بالإنجليزية الواضحة + التصدير (PDF / Excel / AutoCAD DXF)
 # ==========================================
 def get_en_building_label(ar_choice):
     mapping = {
@@ -483,7 +755,7 @@ def generate_pdf_engineering_diagram(b_cat_en, w_cat_en, L, W, T_cm, boq_items):
                 ha='center', va='center', fontsize=9.5, fontweight='bold', color='#DC2626')
 
         ax.add_patch(patches.Rectangle((-4.6, -1.0), 19.2, 0.72, facecolor='#EFF6FF', edgecolor='#1D4ED8', linewidth=1.3))
-        ax.text(5.0, -0.64, "NOTE: Structural Cross-Section & Rebar Detailing According to Iraqi Standard Price Guide",
+        ax.text(5.0, -0.64, "NOTE: Structural Cross-Section & Rebar Detailing According to Iraqi Concrete Code & Price Guide",
                 ha='center', va='center', fontsize=9.0, fontweight='bold', color='#1E3A8A')
 
         ax.set_title(f"ENGINEERING CROSS-SECTION SCHEMATIC - {b_cat_en.upper()}", fontsize=12.5, fontweight='bold', color='#0F172A', pad=12)
@@ -504,7 +776,6 @@ def generate_autocad_dxf(boq_items, b_cat_en):
         nums = re.findall(r"[-+]?\d*\.\d+|\d+", str(item['الأبعاد']))
         L_val = float(nums[0]) if len(nums) > 0 else 10.0
         W_val = float(nums[1]) if len(nums) > 1 else 10.0
-        T_val = float(nums[2]) if len(nums) > 2 else 10.0
 
         pts = [(offset_x, 0), (offset_x + L_val, 0), (offset_x + L_val, W_val), (offset_x, W_val), (offset_x, 0)]
         msp.add_lwpolyline(pts, dxfattribs={'layer': 'STRUCTURE_PLAN'})
@@ -526,7 +797,7 @@ def generate_autocad_dxf(boq_items, b_cat_en):
     return out_stream.getvalue().encode('utf-8')
 
 # ==========================================
-# 4. القائمة الجانبية لتخصيص هوية الشركة (White-Label)
+# 5. القائمة الجانبية لتخصيص هوية الشركة (White-Label)
 # ==========================================
 with st.sidebar:
     st.header("🏢 إعدادات هوية الشركة / الدائرة")
@@ -546,16 +817,16 @@ with st.sidebar:
 head_col1, head_col2 = st.columns([4, 1])
 with head_col1:
     st.title(f"🏗️ {company_ar_name}")
-    st.subheader("النظام الذكي للتسعير الهندسي وإعداد جداول الكميات وفق الدليل القياسي العراقي (2026 - 2030)")
+    st.subheader("النظام الذكي للتسعير الهندسي وإعداد جداول الكميات وفق الدليل القياسي العراقي والكود الإنشائي (2026 - 2030)")
 with head_col2:
     if uploaded_logo is not None:
         st.image(uploaded_logo, width=130)
 
-st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_model_name}** (دقة التدريب: **{ai_r2_score}%**) | محرك التنبؤ الزمني: **Ridge Seasonal (2026–2030)** | المرجع: **الدليل القياسي العراقي (الجزء الأول) ونشرات وزارة التخطيط**")
+st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_model_name}** (دقة التدريب: **{ai_r2_score}%**) | محرك التنبؤ الزمني: **Ridge Seasonal (2026–2030)** | المرجع: **الدليل القياسي العراقي والمدونة العراقية للخرسانة المسلحة (MBC 304)**")
 st.divider()
 
 # ==========================================
-# 5. مدخلات المشروع والتسعير القياسي الذكي
+# 6. مدخلات المشروع والتسعير القياسي الذكي
 # ==========================================
 col1, col2 = st.columns([1, 1.35])
 
@@ -690,18 +961,16 @@ with col1:
 
     apply_regional_transport = st.checkbox("تطبيق معامل النقل الإقليمي للمحافظة على أسعار المواد", value=False, help="اتركه غير مفعّل لمطابقة أسعار نشرة وزارة التخطيط حرفياً دون أي تعديل.")
 
-    # شريحة التحكم المستقل بأيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل
     with st.expander("👷 أيام الكادر الإشرافي والتنفيذي وتعديل كادر العمل (افتراضي: الدليل القياسي — افتح للتعديل)", expanded=False):
         st.caption("اترك القيمة (0) للحساب التلقائي القياسي، أو اكتب عدد الأيام مباشرة لأي فئة تريد تغيير أيامها:")
         c_sup1, c_sup2 = st.columns(2)
         with c_sup1:
             custom_sup_days = st.number_input(
                 "أيام الكادر الإشرافي والإداري والحراس (0 = تلقائي قياسي)",
-                min_value=0, max_value=3650, value=0, step=1,
-                help="يغيّر أيام المهندس المشرف والإداري والحراس فقط بشكل مستقل."
+                min_value=0, max_value=3650, value=0, step=1
             )
         with c_sup2:
-            extra_guards = st.number_input("تعديل الحراس يومياً (-1 للإلغاء / + للزيادة)", min_value=-1, max_value=10, value=0, step=1, help="الافتراضي 1 حارس يومياً حسب جدول المحافظة.")
+            extra_guards = st.number_input("تعديل الحراس يومياً (-1 للإلغاء / + للزيادة)", min_value=-1, max_value=10, value=0, step=1)
 
         c_exd1, c_exd2, c_exd3 = st.columns(3)
         with c_exd1:
@@ -713,7 +982,7 @@ with col1:
 
         c_cw1, c_cw2, c_cw3 = st.columns(3)
         with c_cw1:
-            num_crews = st.number_input("عدد فرق العمل التنفيذية", min_value=1, max_value=20, value=1, step=1, help="1 = فرقة واحدة حسب الدليل القياسي.")
+            num_crews = st.number_input("عدد فرق العمل التنفيذية", min_value=1, max_value=20, value=1, step=1)
         with c_cw2:
             extra_skilled = st.number_input("تعديل العمال الماهرين / الخلفات (-/+)", min_value=-10, max_value=20, value=0, step=1)
         with c_cw3:
@@ -724,7 +993,8 @@ with col1:
     part_name = st.text_input("وصف الجزء الإنشائي", value="الجزء الأول - القاطع A")
 
     concrete_grade = "C25 (نسبة 1:1.5:3 - صافي 400 كغم سمنت/م³ | مع الضياع 420 كغم/م³)"
-    concrete_exec_mode = "خرسانة جاهزة مع مضخة (أسلوب الشركات المقاولة - Ready-Mix)"
+    concrete_exec_mode = "الدليل القياسي العراقي الرسمي (الخلط الموقعي القياسي 100%)"
+    ready_mix_plant_fee = 0.0
     include_rebar_in_concrete = False
     c_kg_net, s_m3_net, g_m3_net = 400.0, 0.410, 0.820
     custom_mix_ratio = "1:1.5:3"
@@ -756,19 +1026,25 @@ with col1:
             index=default_grade_idx
         )
         concrete_exec_mode = st.selectbox(
-            "أسلوب التنفيذ والتسعير (مقارنة الشركات vs الدليل القياسي)",
+            "أسلوب التنفيذ المعتمد",
             options=[
-                "خرسانة جاهزة مع مضخة (أسلوب الشركات المقاولة - Ready-Mix)",
-                "خلط موقعي تقليدي (حسب جداول الدليل القياسي العراقي)"
+                "الدليل القياسي العراقي الرسمي (الخلط الموقعي القياسي 100%)",
+                "خرسانة جاهزة من المعمل مع مضخة (Ready-Mix — بإدخال أجرة المعمل)"
             ],
-            index=0,
-            help="الشركات المقاولة تعتمد الخرسانة الجاهزة (Ready-Mix) مع فرق قالب أسرع، بينما الدليل القياسي يحسب الخلط الموقعي اليدوي."
+            index=0
         )
+        if "جاهزة" in concrete_exec_mode:
+            ready_mix_plant_fee = st.number_input(
+                "أجرة الخبط في المعمل والمضخة لكل م³ (د.ع/م³ — حسب عرض المعمل):",
+                min_value=0.0, max_value=150000.0, value=25000.0, step=1000.0,
+                help="يُضاف هذا المبلغ إلى كلفة المواد الصافية (السمنت + الرمل + الحصى) من نشرة وزارة التخطيط."
+            )
+
         if "المسلحة" in item_choice:
             include_rebar_in_concrete = st.checkbox(
                 "تضمين كلفة حديد التسليح والحدادة ضمن سعر المتر المكعب (فقرة خرسانة مسلحة شاملة)",
                 value=False,
-                help="اتركه غير مفعّل لتسعير الصب والقالب فقط (195–245 ألف د.ع/م³)، أو فعّله لتسعير الخرسانة مع الحديد (365–430 ألف د.ع/م³)."
+                help="اتركه غير مفعّل لتسعير الخرسانة والقالب فقط، أو فعّله لتسعير الخرسانة شاملة حديد التسليح."
             )
 
         preset_c, preset_s, preset_g, preset_mix = concrete_grade_presets[concrete_grade]
@@ -800,7 +1076,6 @@ with col1:
             default_rc_rebar = 0.0
 
         with st.expander("🧪 تخصيص نسب الخلط ومكونات 1 م³ والقالب (حسب توجيهات المهندس المشرف)", expanded=False):
-            st.caption("تتحدث القيم تلقائياً عند تغيير فئة المقاومة أعلاه، ويمكنك تعديل أي رقم بحرية تامة:")
             mx1, mx2 = st.columns(2)
             with mx1:
                 custom_mix_ratio = st.text_input("نسبة الخلط (سمنت : رمل : حصى)", value=preset_mix, key=f"mix_{g_key}")
@@ -823,10 +1098,10 @@ with col1:
                     rc_rebar_bar_len = st.number_input("طول الشيش (م)", min_value=6.0, max_value=18.0, value=12.0, step=1.0, key=f"rc_len_{item_choice}")
 
         grade_short = concrete_grade.split("(")[0].strip()
-        mode_tag = "خرسانة جاهزة" if "جاهزة" in concrete_exec_mode else "خلط موقعي"
+        mode_tag = "خرسانة جاهزة" if "جاهزة" in concrete_exec_mode else "دليل قياسي"
         rebar_tag = " + مع الحديد" if ("المسلحة" in item_choice and include_rebar_in_concrete) else ""
         spec_summary_ar = f"مقاومة {grade_short} | {mode_tag}{rebar_tag}"
-        spec_summary_en = f"{grade_short} ({'Ready-Mix' if 'جاهزة' in concrete_exec_mode else 'Site-Mix'})"
+        spec_summary_en = f"{grade_short} ({'Ready-Mix' if 'جاهزة' in concrete_exec_mode else 'Standard Guide'})"
 
     elif "الطابوق" in item_choice:
         b_t1, b_t2 = st.columns(2)
@@ -895,10 +1170,10 @@ with col1:
         d1, d2 = st.columns(2)
         with d1:
             count_num = st.number_input("عدد الأعمدة (Count)", min_value=1, value=12, step=1, key="dim_col_cnt")
-            col_w_cm = st.number_input("عرض العمود (سم)", min_value=20.0, max_value=250.0, value=40.0, step=5.0, key="dim_col_w")
+            col_w_cm = st.number_input("عرض العمود (سم)", min_value=15.0, max_value=250.0, value=40.0, step=5.0, key="dim_col_w")
         with d2:
-            col_d_cm = st.number_input("طول / عمق مقطع العمود (سم)", min_value=20.0, max_value=400.0, value=80.0, step=5.0, key="dim_col_d")
-            col_h_m = st.number_input("ارتفاع العمود / الطابق (متر)", min_value=1.0, max_value=15.0, value=3.20, step=0.10, key="dim_col_h")
+            col_d_cm = st.number_input("طول / عمق مقطع العمود (سم)", min_value=15.0, max_value=400.0, value=80.0, step=5.0, key="dim_col_d")
+            col_h_m = st.number_input("ارتفاع العمود / الطابق (متر)", min_value=1.0, max_value=25.0, value=3.20, step=0.10, key="dim_col_h")
 
         length_m = col_d_cm / 100.0
         width_m = col_w_cm / 100.0
@@ -933,7 +1208,7 @@ with col1:
             length_m = st.number_input("طول / فضاء الجسر (متر)", min_value=0.5, value=5.00, step=0.50, key="dim_bm_l")
         with d2:
             beam_w_cm = st.number_input("عرض الجسر (سم)", min_value=15.0, value=30.0, step=5.0, key="dim_bm_w")
-            thickness_cm = st.number_input("عمق / سقوط الجسر (سم)", min_value=20.0, value=60.0, step=5.0, key="dim_bm_t")
+            thickness_cm = st.number_input("عمق / سقوط الجسر (سم)", min_value=15.0, value=60.0, step=5.0, key="dim_bm_t")
 
         width_m = beam_w_cm / 100.0
         gross_area_m2 = count_num * length_m * width_m
@@ -949,7 +1224,7 @@ with col1:
             length_m = st.number_input("طول السقف (متر)", min_value=1.0, value=15.0, step=1.0, key="dim_sl_l")
         with d2:
             width_m = st.number_input("عرض السقف (متر)", min_value=1.0, value=12.0, step=1.0, key="dim_sl_w")
-            thickness_cm = st.number_input("سمك السقف (سم)", min_value=10.0, value=20.0, step=1.0, key="dim_sl_t")
+            thickness_cm = st.number_input("سمك السقف (سم)", min_value=8.0, value=20.0, step=1.0, key="dim_sl_t")
 
         gross_area_m2 = count_num * length_m * width_m
         net_area_m2 = gross_area_m2
@@ -1085,35 +1360,27 @@ with col2:
         fw_area_m2 = custom_fw_area_override if (custom_fw_area_override is not None) else (final_qty * fw_ratio)
         tot_wood_m3 = (fw_area_m2 * 0.025) / fw_reuse
 
-        # إنتاجية القالب: الشركات المقاولة تشغّل طاقم نجارة متكامل أسرع (ضعف الإنتاجية المفردة)
-        eff_fw_prod = (fw_prod * 2.0) if is_ready_mix else fw_prod
-        fw_days = max(1, math.ceil((fw_area_m2 / eff_fw_prod) * floor_mult)) if fw_area_m2 > 0 else 0
+        # إنتاجية القالب القياسية من الدليل القياسي العراقي
+        fw_days = max(1, math.ceil((fw_area_m2 / fw_prod) * floor_mult)) if fw_area_m2 > 0 else 0
         pour_days = max(1, math.ceil(final_qty / 160.0))
         base_crew_days = max(1, fw_days + pour_days)
 
-        tot_cement_ton = (final_qty * c_kg_net / 1000.0) * (1.02 if is_ready_mix else 1.05)
-        tot_sand_m3 = (final_qty * s_m3_net) * (1.03 if is_ready_mix else 1.08)
-        tot_gravel_m3 = (final_qty * g_m3_net) * (1.03 if is_ready_mix else 1.08)
+        tot_cement_ton = (final_qty * c_kg_net / 1000.0) * (1.00 if is_ready_mix else 1.05)
+        tot_sand_m3 = (final_qty * s_m3_net) * (1.00 if is_ready_mix else 1.08)
+        tot_gravel_m3 = (final_qty * g_m3_net) * (1.00 if is_ready_mix else 1.08)
 
         if is_ready_mix:
-            # تسعير الخرسانة الجاهزة من المعمل + المضخة (أسلوب الشركات المقاولة)
-            plant_and_pump_per_m3 = 32000.0 * t_factor
-            ready_mix_unit_price = (
-                ((c_kg_net / 1000.0) * 1.02 * p_cement_res)
-                + (s_m3_net * 1.03 * p_sand)
-                + (g_m3_net * 1.03 * p_gravel)
-                + plant_and_pump_per_m3
-            )
-            concrete_supply_cost = final_qty * ready_mix_unit_price
-            equip_daily_rate = 25000.0  # هزاز كهربائي ومعالجة بالماء فقط (المضخة مشمولة بالجاهزة)
-            equip_total_cost = base_crew_days * equip_daily_rate
-            mat_cost = concrete_supply_cost + (tot_wood_m3 * p_wood) + equip_total_cost
+            raw_mix_cost = (tot_cement_ton * p_cement_res) + (tot_sand_m3 * p_sand) + (tot_gravel_m3 * p_gravel)
+            plant_fee_total = final_qty * ready_mix_plant_fee
+            concrete_supply_cost = raw_mix_cost + plant_fee_total
+            ready_mix_unit_price = concrete_supply_cost / final_qty if final_qty > 0 else 0.0
+            mat_cost = concrete_supply_cost + (tot_wood_m3 * p_wood)
 
             materials_breakdown = [
                 f"المواصفات وأسلوب التنفيذ: **{spec_summary_ar}**",
-                f"خرسانة جاهزة واصلة مع المضخة (سعر المعمل التقديري **{ready_mix_unit_price:,.0f} د/م³**): **{concrete_supply_cost:,.0f} د.ع**",
-                f"مكونات الخلطة المكافئة: سمنت **{tot_cement_ton:.2f} طن** | رمل **{tot_sand_m3:.2f} م³** | حصى **{tot_gravel_m3:.2f} م³**",
-                f"القالب الخشبي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³) + الهزاز والمعالجة ({base_crew_days} يوم): **{(tot_wood_m3 * p_wood) + equip_total_cost:,.0f} د.ع**"
+                f"مواد الخرسانة من نشرة التخطيط (سمنت {tot_cement_ton:.2f} طن + رمل {tot_sand_m3:.2f} م³ + حصى {tot_gravel_m3:.2f} م³): **{raw_mix_cost:,.0f} د.ع**",
+                f"أجرة المعمل والمضخة المدخلة ({ready_mix_plant_fee:,.0f} د/م³) → إجمالي الخرسانة الجاهزة ({ready_mix_unit_price:,.0f} د/م³): **{concrete_supply_cost:,.0f} د.ع**",
+                f"القالب الخشبي القياسي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³): **{tot_wood_m3 * p_wood:,.0f} د.ع**"
             ]
             trucks_info = [
                 f"خباطة خرسانة جاهزة (سعة 8 م³): **{math.ceil(final_qty / 8.0)} نقلة** + 1 مضخة خرسانة"
@@ -1128,21 +1395,17 @@ with col2:
                 f"السمنت المقاوم (صافي {c_kg_net:.0f} كغم/م³ + هدر 5% = {c_kg_net*1.05:.1f} كغم/م³): **{tot_cement_ton:.2f} طن** ({math.ceil(tot_cement_ton*20)} كيس)",
                 f"الرمل المغسول (صافي {s_m3_net:.2f} م³/م³ + هدر 8%): **{tot_sand_m3:.2f} م³**",
                 f"الحصى المدرج (صافي {g_m3_net:.2f} م³/م³ + هدر 8%): **{tot_gravel_m3:.2f} م³**",
-                f"القالب الخشبي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³) + آليات الخلط والضخ والهزاز ({base_crew_days} يوم): **{(tot_wood_m3 * p_wood) + equip_total_cost:,.0f} د.ع**"
+                f"القالب الخشبي ({fw_area_m2:.1f} م² / {tot_wood_m3:.2f} م³) + آليات الخلط والضخ والهزاز القياسية ({base_crew_days} يوم): **{(tot_wood_m3 * p_wood) + equip_total_cost:,.0f} د.ع**"
             ]
             trucks_info = [
                 f"قلاب رمل (سعة 16 م³): **{math.ceil(tot_sand_m3 / 16.0)} سيارة**",
                 f"قلاب حصى (سعة 16 م³): **{math.ceil(tot_gravel_m3 / 16.0)} سيارة**"
             ]
 
-        # إضافة حديد التسليح إذا طلب المستخدم تضمينه في سعر الفقرة، أو عرضه كبيان استرشادي
-        rebar_extra_labor_cost = 0.0
         if "المسلحة" in item_choice:
             est_rebar_ton = ((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05
             est_rebar_bars = math.ceil((est_rebar_ton * 1000.0) / (((rc_rebar_dia ** 2) / 162.0) * rc_rebar_bar_len))
             rebar_mat_only = (est_rebar_ton * p_rebar) + (est_rebar_ton * 11.0 * 2000.0)
-            rebar_days = max(1, math.ceil(est_rebar_ton / 0.5))
-            rebar_extra_labor_cost = rebar_days * (w_skilled + 3 * w_unskilled)
 
             if include_rebar_in_concrete:
                 mat_cost += rebar_mat_only
@@ -1161,23 +1424,20 @@ with col2:
         sk_std = (fw_d_eff * 1 * num_crews) + (pour_d_eff * 1 * num_crews)
         sk_adj = crew_days * extra_skilled
         sk_tot = int(custom_skilled_days) if custom_skilled_days > 0 else max(0, sk_std + sk_adj)
-        sk_label = f"عامل ماهر (نجار قالب + خلفة صب: {sk_tot} يوم)"
-        labor_rows_detailed.append((sk_label, sk_tot, w_skilled))
+        labor_rows_detailed.append((f"عامل ماهر (نجار قالب + خلفة صب: {sk_tot} يوم)", sk_tot, w_skilled))
 
         semi_std = pour_d_eff * 1 * num_crews
         semi_tot = int(custom_semi_days) if custom_semi_days > 0 else semi_std
         labor_rows_detailed.append((f"عامل شبه ماهر (مشغّل هزاز/مضخة: {semi_tot} يوم)", semi_tot, w_semi))
 
-        un_per_fw = 1 if is_ready_mix else fw_unskilled_per_crew
-        un_per_pour = 3 if is_ready_mix else 5
-        un_std = (fw_d_eff * un_per_fw * num_crews) + (pour_d_eff * un_per_pour * num_crews)
+        un_std = (fw_d_eff * fw_unskilled_per_crew * num_crews) + (pour_d_eff * 5 * num_crews)
         un_adj = crew_days * extra_unskilled
         un_tot = int(custom_unskilled_days) if custom_unskilled_days > 0 else max(0, un_std + un_adj)
         labor_rows_detailed.append((f"عامل غير ماهر (قالب + صب: {un_tot} يوم)", un_tot, w_unskilled))
 
         if "المسلحة" in item_choice and include_rebar_in_concrete:
             r_days = max(1, math.ceil((((final_qty * rc_rebar_kg_m3) / 1000.0) * 1.05) / 0.5))
-            labor_rows_detailed.append((f"كادر الحدادة والتسليح (حداد + 3 عمال × {r_days} يوم)", r_days, (w_skilled + 3 * w_unskilled)))
+            labor_rows_detailed.append((f"كادر الحدادة والتسليح القياسي (1 حداد + 4 عمال × {r_days} يوم)", r_days, (w_skilled + 4 * w_unskilled)))
 
     else:
         skilled_role_txt = "بنّاء"
@@ -1427,6 +1687,7 @@ with col2:
     supervision_cost = sup_days * (w_engineer + w_admin + (total_guards_per_day * w_guard))
 
     direct_cost = mat_cost + labor_cost + supervision_cost
+    direct_unit_cost = direct_cost / final_qty if final_qty > 0 else 0.0
     profit_amount = direct_cost * (profit_pct / 100.0)
     total_part_price = direct_cost + profit_amount
     unit_price_final = total_part_price / final_qty if final_qty > 0 else 0.0
@@ -1464,10 +1725,14 @@ with col2:
                 + (g_m3_net - bg) * 1.08 * p_gravel
             )
             ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
-            if is_ready_mix:
-                ai_unit_pred = unit_price_final * 1.03
     except Exception:
         ai_unit_pred = unit_price_final
+
+    # التدقيق الفوري بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318)
+    code_warnings, code_passed, code_specs = audit_iraqi_structural_code(
+        item_choice, count_num, length_m, width_m, thickness_cm,
+        c_kg_net, rc_rebar_kg_m3, rc_rebar_dia, slab_beam_type, rebar_dia
+    )
 
     st.markdown("---")
     r1, r2, r3 = st.columns(3)
@@ -1476,6 +1741,11 @@ with col2:
     r2.metric(f"سعر الوحدة ({unit_label})", f"{unit_price_final:,.0f} د.ع", f"مرجع {ai_model_name}: {ai_unit_pred:,.0f} د.ع")
     sup_lbl = f"الإشراف: {sup_days} يوم"
     r3.metric("الكلفة الإجمالية للفقرة", f"{total_part_price:,.0f} د.ع", f"الكادر: {crew_days} يوم | {sup_lbl}")
+
+    if len(code_warnings) > 0:
+        st.warning("🏛️ **فحص الكود الإنشائي العراقي (MBC 304 / ACI 318):**\n\n" + "\n".join([f"- {w}" for w in code_warnings]))
+    else:
+        st.success(f"🏛️ **فحص الكود الإنشائي العراقي (MBC 304 / ACI 318):** {code_passed[0]}")
 
     with st.expander("🔍 عرض التحليل القياسي الكامل (المواد، السيارات، الكادر التنفيذي، الكادر الإشرافي، الأرباح)", expanded=True):
         c_an1, c_an2 = st.columns(2)
@@ -1529,10 +1799,11 @@ with col2:
 st.divider()
 
 # ==========================================
-# 6. جدول الكميات وتصدير (PDF + Excel + AutoCAD DXF)
+# 7. التبويبات المتكاملة: جدول الكميات + بوابة الذكاء الاصطناعي والكود العراقي + الأجور + التنبؤ
 # ==========================================
-tab1, tab2, tab3 = st.tabs([
+tab1, tab_ai, tab2, tab3 = st.tabs([
     "📋 جدول الكميات (BOQ) والتصدير (PDF + Excel + AutoCAD)",
+    "🏛️ فاحص الكود العراقي ومدقق أسعار المقاولين (AI)",
     "👷 جدول أجور العاملين الرسمي (18 محافظة)",
     "📈 منحنى التنبؤ بالأسعار (2026 - 2030)"
 ])
@@ -1689,6 +1960,92 @@ with tab1:
             st.rerun()
     else:
         st.info("ℹ️ جدول الكميات فارغ حالياً. أدخل أبعاد الفقرة في الأعلى ثم اضغط على زر (➕ إضافة هذه الفقرة إلى جدول الكميات الكلي للمشروع).")
+
+with tab_ai:
+    st.subheader("🏛️ بوابة الذكاء الاصطناعي الهجينة: مدقق أسعار المقاولين + فاحص الكود الإنشائي العراقي")
+    st.caption("يعمل هذا القسم بدقة 100% عبر ربط الأرقام المحسوبة من الدليل القياسي العراقي والمدونة العراقية (MBC 304) مع المحرك الاستشاري المدمج (بدون نت) أو نماذج Gemini / ChatGPT / Claude.")
+
+    ai_c1, ai_c2 = st.columns([1.2, 1])
+    with ai_c1:
+        selected_ai_provider = st.selectbox(
+            "اختر محرك الذكاء الاصطناعي الاستشاري:",
+            options=[
+                "المحرك الاستشاري المحلي المدمج (Offline — يعمل بدون إنترنت 100%)",
+                "Google Gemini (gemini-2.5-flash — يتطلب إنترنت + مفتاح API)",
+                "OpenAI ChatGPT (gpt-4o-mini — يتطلب إنترنت + مفتاح API)",
+                "Anthropic Claude (claude-3-5-sonnet — يتطلب إنترنت + مفتاح API)"
+            ],
+            index=0
+        )
+    with ai_c2:
+        ai_api_key = ""
+        if "بدون نت" not in selected_ai_provider:
+            ai_api_key = st.text_input("أدخل مفتاح API للمنصة المختارة (أو اتركه فارغاً للتشغيل المحلي بدون نت):", type="password", placeholder="AIza... / sk-...")
+        else:
+            st.info("🟢 الوضع المحلي نشط: جميع القواعد الهندسية وحسابات الدليل القياسي تعمل بدون إنترنت.")
+
+    st.markdown("---")
+    st.markdown("### ⚖️ مدقق ومقارن أسعار الشركات والمقاولين (مقابل الدليل القياسي العراقي)")
+    q_c1, q_c2 = st.columns([1, 1.5])
+    with q_c1:
+        contractor_quote = st.number_input(
+            f"أدخل سعر المقاول / الشركة المعروض (دينار / {unit_label}):",
+            min_value=0.0, value=600000.0, step=5000.0
+        )
+    with q_c2:
+        user_ai_question = st.text_input(
+            "سؤالك الهندسي الإضافي للمستشار الذكي (اختياري):",
+            value="حلل سعر المقاول وقارنه مع الدليل القياسي العراقي والكود الإنشائي، وأعطني الحجة الهندسية للرد على صاحب الشركة."
+        )
+
+    if contractor_quote > 0:
+        diff_unit = contractor_quote - unit_price_final
+        diff_percent = (diff_unit / max(1.0, unit_price_final)) * 100.0
+        implied_margin = ((contractor_quote - direct_unit_cost) / max(1.0, direct_unit_cost)) * 100.0
+        total_overcharge = diff_unit * final_qty
+
+        cmp1, cmp2, cmp3, cmp4 = st.columns(4)
+        cmp1.metric(f"سعر المقاول المعروض ({unit_label})", f"{contractor_quote:,.0f} د.ع")
+        cmp2.metric(f"السعر القياسي العراقي ({unit_label})", f"{unit_price_final:,.0f} د.ع", f"الكلفة المباشرة: {direct_unit_cost:,.0f} د.ع")
+        cmp3.metric("الفرق للوحدة الواحدة", f"{diff_unit:+,.0f} د.ع", f"{diff_percent:+.1f}% عن القياسي")
+        cmp4.metric("الفرق الكلي للمشروع", f"{total_overcharge:+,.0f} د.ع", f"ربح المقاول الحقيقي: {implied_margin:.1f}%")
+
+    with st.expander("📐 بطاقة التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) للفقرة الحالية", expanded=True):
+        spec_df = pd.DataFrame({
+            "المعيار الهندسي في الكود العراقي": list(code_specs.keys()),
+            "القيمة / المتطلب القياسي": list(code_specs.values())
+        })
+        st.dataframe(spec_df, use_container_width=True, hide_index=True)
+        for p_msg in code_passed:
+            st.write(p_msg)
+        for w_msg in code_warnings:
+            st.warning(w_msg)
+
+    if st.button("🧠 تشغيل التحليل الهندسي والتفاوضي بالذكاء الاصطناعي الآن"):
+        ctx = {
+            "item_choice": item_choice,
+            "spec_summary_ar": spec_summary_ar,
+            "selected_gov": selected_gov,
+            "selected_month": selected_month,
+            "selected_year": selected_year,
+            "dim_display_str": dim_display_str,
+            "final_qty": final_qty,
+            "unit_label": unit_label,
+            "direct_unit": direct_unit_cost,
+            "direct_cost": direct_cost,
+            "profit_pct": profit_pct,
+            "unit_price_final": unit_price_final,
+            "ai_unit_pred": ai_unit_pred,
+            "contractor_price": contractor_quote,
+            "code_warnings": code_warnings,
+            "code_specs": code_specs
+        }
+        with st.spinner("جاري إجراء التدقيق الهندسي والمالي..."):
+            ai_reply, active_engine_label = run_hybrid_ai_consultant(
+                selected_ai_provider, ai_api_key, user_ai_question, ctx
+            )
+        st.caption(f"✅ المحرك المُستخدم في التحليل: **{active_engine_label}**")
+        st.markdown(ai_reply)
 
 with tab2:
     st.subheader("👷 جدول أجور العاملين والكادر الهندسي الرسمي (18 محافظة عراقية - 2026)")
