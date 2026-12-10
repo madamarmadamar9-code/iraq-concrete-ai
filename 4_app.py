@@ -221,7 +221,6 @@ def load_ai_and_data():
         fut_df[col] = np.round(np.maximum(m_r.predict(Xf) + (dec_val - m_r.predict(Xa)[0]), dec_val * 0.98), -2)
     forecast_df = pd.concat([off_2026, fut_df], ignore_index=True)
 
-    # تدريب XGBoost عالي الدقة (900 عينة لكل فقرة) على المعادلات القياسية للوحدة
     np.random.seed(42)
     n_s = 900
     recs = []
@@ -317,8 +316,28 @@ origin_multipliers = {
 if 'boq_list' not in st.session_state:
     st.session_state.boq_list = []
 
+# تهيئة سجل المحادثة التفاعلية الذكية
+if 'ai_chat_history' not in st.session_state:
+    st.session_state.ai_chat_history = [
+        {
+            "role": "assistant",
+            "content": (
+                "أهلاً بك مهندسنا العزيز! أنا **المساعد الهندسي التفاعلي** المربوط بالدليل القياسي العراقي والمدونة العراقية (MBC 304).\n\n"
+                "تقدر تحجي وياي بشكل طبيعي تماماً؛ كلي مثلاً شنو نوع المنشأ اللي تريد تسعّره (بناية متعددة الطوابق، بيت سكني، مدرسة، طريق...) وبأي محافظة، وأنا راح أسألك خطوة بخطوة عن الفقرات والأبعاد وأحسب لك الكلفة الدقيقة!"
+            )
+        }
+    ]
+
+if 'chat_wizard_state' not in st.session_state:
+    st.session_state.chat_wizard_state = {
+        "building": None,
+        "gov": None,
+        "item": None,
+        "qty": None
+    }
+
 # ==========================================
-# 3. محرك التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) + بوابة Gemini الهجينة
+# 3. محرك التدقيق بالمدونة العراقية (MBC 304) + المستشار الهجين والمحادثة التفاعلية
 # ==========================================
 def audit_iraqi_structural_code(
     item_choice, count_num, length_m, width_m, thickness_cm,
@@ -544,6 +563,218 @@ def run_hybrid_ai_consultant(provider, api_key, user_question, context_data):
         return fallback_note + offline_report, "التشغيل التلقائي الاحتياطي (Offline Iraqi Expert)"
 
     return offline_report, "المحرك الاستشاري المحلي المدمج (Offline)"
+
+
+def run_interactive_chat_turn(provider, api_key, user_msg, chat_history, context_data, gov_df_ref, timeline_df_ref):
+    """محرك المحادثة الهندسية التفاعلية (يعمل مع Google Gemini أو المحرك الحواري المدمج بدون نت)"""
+    c = context_data
+
+    # 1) إذا اختار المستخدم Google Gemini مع مفتاح API صالح
+    if "Gemini" in provider and api_key.strip():
+        sys_instruction = (
+            "أنت مهندس مدني استشاري عراقي ذكي ومساعد تفاعلي داخل برنامج التسعير الهندسي. "
+            "تحدث بلهجة عربية/عراقية هندسية مهذبة وطبيعية وواضحة. "
+            "مهمتك: حاور المستخدم خطوة بخطوة؛ إذا لم يذكر نوع المنشأ أو المحافظة أو الفقرة الإنشائية أو الأبعاد/الكمية بعد، "
+            "اسأله سؤالاً أو سؤالين واضحين فقط في كل رد لتجمع المعلومات تدريجياً مثل المقابلة الهندسية. "
+            "وعندما تتوفر لديك الكمية والفقرة، احسب له السعر التقديري بدقة مستنداً حصراً إلى بيانات النشرة الحية المرفقة أدناه، "
+            "مع تذكيره بملاحظات المدونة العراقية للخرسانة المسلحة (MBC 304) عند الحاجة.\n\n"
+            f"البيانات الحية الحالية في البرنامج:\n"
+            f"- المحافظة المختارة: {c['selected_gov']} | التاريخ: {c['selected_month']}/{c['selected_year']} | الربح: {c['profit_pct']}%\n"
+            f"- أسعار المواد الحية: سمنت مقاوم={c['p_cement_res']:,.0f} د/طن، سمنت عادي={c['p_cement_ord']:,.0f} د/طن، "
+            f"رمل={c['p_sand']:,.0f} د/م³، حصى={c['p_gravel']:,.0f} د/م³، حديد تسليح={c['p_rebar']:,.0f} د/طن، "
+            f"طابوق عادي={c['p_brick_ord']:,.0f} د/ألف، خشب قالب={c['p_wood']:,.0f} د/م³\n"
+            f"- أجور الكادر في {c['selected_gov']}: عامل ماهر={c['w_skilled']:,.0f} د/يوم، عامل غير ماهر={c['w_unskilled']:,.0f} د/يوم، "
+            f"مهندس={c['w_engineer']:,.0f} د/يوم، إداري={c['w_admin']:,.0f} د/يوم، حارس={c['w_guard']:,.0f} د/يوم\n"
+            f"- الفقرة المعروضة حالياً على الشاشة: {c['item_choice']} ({c['spec_summary_ar']}) | "
+            f"الكمية={c['final_qty']:,.2f} {c['unit_label']} | سعر الوحدة القياسي={c['unit_price_final']:,.0f} د.ع | "
+            f"الإجمالي={c['total_part_price']:,.0f} د.ع\n"
+            f"- فحص الكود الإنشائي للفقرة الحالية: {c['code_warnings'] if c['code_warnings'] else 'مطابق للكود العراقي MBC 304'}"
+        )
+
+        contents_payload = []
+        for turn in chat_history[-10:]:
+            role_api = "user" if turn["role"] == "user" else "model"
+            contents_payload.append({
+                "role": role_api,
+                "parts": [{"text": turn["content"]}]
+            })
+
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key.strip()}"
+            body = json.dumps({
+                "systemInstruction": {"parts": [{"text": sys_instruction}]},
+                "contents": contents_payload
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                ans = data["candidates"][0]["content"]["parts"][0]["text"]
+                return ans, "Google Gemini 2.5 Flash (محادثة تفاعلية حية)"
+        except Exception as e:
+            err_prefix = f"> ⚠️ **ملاحظة:** تعذر الاتصال بخادم Gemini (`{e}`)، تم الرد عبر **المساعد التفاعلي المدمج بدون إنترنت**:\n\n"
+            reply_off = _offline_guided_chat_step(user_msg, c, gov_df_ref, timeline_df_ref)
+            return err_prefix + reply_off, "المساعد التفاعلي المحلي (Offline)"
+
+    # 2) الوضع المحلي التفاعلي المدمج (يعمل بدون إنترنت 100%)
+    reply_off = _offline_guided_chat_step(user_msg, c, gov_df_ref, timeline_df_ref)
+    return reply_off, "المساعد التفاعلي المحلي المدمج (Offline — بدون إنترنت)"
+
+
+def _offline_guided_chat_step(user_msg, c, gov_df_ref, timeline_df_ref):
+    """مرشد حواري ذكي بدون إنترنت يجمع نوع المنشأ والمحافظة والفقرة والكمية خطوة بخطوة ويحسب السعر"""
+    ar_digits = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    txt = user_msg.translate(ar_digits).strip()
+    wiz = st.session_state.chat_wizard_state
+
+    # كشف نوع المنشأ
+    building_keywords = {
+        "بناية متعددة الطوابق": ["بناية", "عمارة", "طوابق", "مبنى"],
+        "بيوت سكنية": ["بيت", "دار", "سكني", "بيوت"],
+        "مدارس ومؤسسات تعليمية": ["مدرسة", "مدارس", "كلية", "جامعة"],
+        "مستشفى / مركز صحي": ["مستشفى", "مركز صحي", "عيادة"],
+        "طرق وجسور ومجسرات": ["طريق", "طرق", "شارع", "جسر", "تبليط"],
+        "سياجات وجملونات ومخازن": ["سياج", "مخزن", "جملون"]
+    }
+    for b_name, kws in building_keywords.items():
+        if any(k in txt for k in kws):
+            wiz["building"] = b_name
+            break
+
+    # كشف المحافظة
+    for g_name in gov_df_ref["Governorate"].tolist():
+        if g_name in txt or (g_name == "القادسية" and "الديوانية" in txt):
+            wiz["gov"] = g_name
+            break
+
+    # كشف الفقرة الإنشائية
+    item_keywords = [
+        ("الأسس غير المسلحة (تعمية 1:3:6)", ["تعمية", "غير مسلح", "نظافة"]),
+        ("الأسس المسلحة (1:2:4)", ["اساس", "أساس", "اسس", "أسس", "قواعد"]),
+        ("الأعمدة الخرسانية المسلحة", ["عمود", "اعمدة", "أعمدة"]),
+        ("السقوف والجسور الخرسانية المسلحة", ["سقف", "سقوف", "جسر", "جسور", "رباط"]),
+        ("أعمال البناء بالطابوق / البلوك", ["طابوق", "بلوك", "بناء", "جدار", "حائط"]),
+        ("أعمال حديد التسليح", ["حديد", "تسليح", "شيش", "اشياش"]),
+        ("أعمال الطرق والتبليط الأسفلتي", ["اسفلت", "أسفلت", "تبليط", "قير"]),
+        ("أعمال الإنهاء واللياسة والأصباغ", ["لبخ", "بياض", "جص", "صبغ", "انهاء"]),
+        ("أعمال الأرضيات والسيراميك", ["سيراميك", "مرمر", "ارضيات", "أرضيات", "كاشي"]),
+        ("الأعمال الترابية والحفريات والدفن", ["حفر", "حفريات", "دفن", "سبيس", "تراب"])
+    ]
+    for it_label, kws in item_keywords:
+        if any(k in txt for k in kws):
+            wiz["item"] = it_label
+            break
+
+    # كشف الأرقام (كمية أو أبعاد)
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", txt)]
+    if len(nums) >= 3:
+        # إذا ذكر 3 أرقام أو أكثر (مثلاً عدد + أبعاد أو طول × عرض × سمك)
+        if len(nums) >= 4:
+            cnt_v, d1_v, d2_v, d3_v = nums[0], nums[1], nums[2], nums[3]
+            if d1_v > 10: d1_v /= 100.0
+            if d2_v > 10: d2_v /= 100.0
+            if d3_v > 10: d3_v /= 100.0
+            wiz["qty"] = round(cnt_v * d1_v * d2_v * d3_v, 2)
+        else:
+            d1_v, d2_v, d3_v = nums[0], nums[1], nums[2]
+            if d3_v > 5: d3_v /= 100.0
+            wiz["qty"] = round(d1_v * d2_v * d3_v, 2)
+    elif len(nums) == 1:
+        wiz["qty"] = nums[0]
+
+    # إذا سأل عن الأسعار الحالية أو الكود مباشرة
+    if any(w in txt for w in ["اسعار", "أسعار", "نشرة", "اجور", "أجور"]):
+        return (
+            f"📊 **أسعار النشرة القياسية المعتمدة حالياً لمحافظة ({c['selected_gov']}) — ({c['selected_month']}/{c['selected_year']}):**\n"
+            f"* **السمنت المقاوم:** {c['p_cement_res']:,.0f} د.ع/طن | **السمنت العادي:** {c['p_cement_ord']:,.0f} د.ع/طن\n"
+            f"* **الرمل الأسود:** {c['p_sand']:,.0f} د.ع/م³ | **الحصى العادي:** {c['p_gravel']:,.0f} د.ع/م³\n"
+            f"* **حديد التسليح:** {c['p_rebar']:,.0f} د.ع/طن | **الطابوق العادي:** {c['p_brick_ord']:,.0f} د.ع/ألف\n"
+            f"* **أجور الكادر:** الخلفة/العامل الماهر **{c['w_skilled']:,.0f} د.ع/يوم** | العامل غير الماهر **{c['w_unskilled']:,.0f} د.ع/يوم** | المهندس **{c['w_engineer']:,.0f} د.ع/يوم**.\n\n"
+            f"💬 تفضل كلي: شنو **نوع المنشأ** والفقرة اللي تحب نحسبها هسه؟"
+        )
+
+    # تسلسل الأسئلة التفاعلية
+    if not wiz["building"]:
+        return (
+            "تمام مهندسنا! حتى أبدي وياك بالتسعير الصحيح حسب الدليل القياسي العراقي:\n"
+            "1️⃣ **شنو نوع المنشأ** اللي نشتغل عليه؟ *(مثلاً: بناية متعددة الطوابق، بيت سكني، مدرسة، مستشفى، طريق، أو سياج)*\n"
+            "2️⃣ وبأي **محافظة** يقع المشروع؟"
+        )
+
+    if not wiz["gov"]:
+        wiz["gov"] = c["selected_gov"]
+
+    if not wiz["item"]:
+        return (
+            f"ممتاز! ثبتنا المشروع: **{wiz['building']}** في محافظة **{wiz['gov']}**.\n\n"
+            "3️⃣ هسه كلي: **يا فقرة إنشائية** تحب نسعّرها بالبداية؟\n"
+            "*(مثلاً: الأسس المسلحة، الأعمدة الخرسانية، السقوف والجسور، البناء بالطابوق، حديد التسليح، أو اللبخ والبياض)*"
+        )
+
+    if not wiz["qty"] or wiz["qty"] <= 0:
+        unit_hint = "طن" if "حديد" in wiz["item"] else ("م²" if any(k in wiz["item"] for k in ["الإنهاء", "الأرضيات", "الطرق"]) else "م³")
+        return (
+            f"حلو جداً! اختارينا فقرة **{wiz['item']}** لمشروع **{wiz['building']}** في **{wiz['gov']}**.\n\n"
+            f"4️⃣ شكد **الكمية التقديرية ({unit_hint})** أو اكتبلي **الأبعاد والعدد** (مثلاً: `12 عمود أبعاد 40 في 80 ارتفاع 3.2` أو `25 م3`) حتى أحسب لك الكلفة فوراً؟"
+        )
+
+    # حساب السعر التقديري المباشر بناءً على المحافظة المختارة في الحوار
+    g_row = gov_df_ref[gov_df_ref["Governorate"] == wiz["gov"]].iloc[0]
+    sup_d = float(g_row["Engineer"] + g_row["Admin"] + g_row["Guard"])
+    ws_g, wm_g, wu_g = float(g_row["Skilled"]), float(g_row["Semi_Skilled"]), float(g_row["Unskilled"])
+    cr, co, sa, gr, wo, br, rb, ap, gy, ce = (
+        c["p_cement_res"], c["p_cement_ord"], c["p_sand"], c["p_gravel"],
+        c["p_wood"], c["p_brick_ord"], c["p_rebar"], c["p_asphalt"], c["p_gypsum"], c["p_ceramic"]
+    )
+    pm = c["profit_pct"] / 100.0
+    it = wiz["item"]
+    u_lbl = "م³"
+
+    if "غير المسلحة" in it:
+        fw_r = 2.75
+        dc = (0.21*cr + 0.486*sa + 0.972*gr + (fw_r*0.025/12.0)*wo + (fw_r/10.0 + 1.0/160.0)*65000.0) + (fw_r/10.0)*(ws_g + 2*wu_g) + (1.0/160.0)*(ws_g + wm_g + 5*wu_g) + (fw_r/10.0 + 1.0/160.0)*sup_d
+    elif "الأسس المسلحة" in it:
+        fw_r = 2.75
+        dc = (0.315*cr + 0.4536*sa + 0.9072*gr + (fw_r*0.025/12.0)*wo + (fw_r/10.0 + 1.0/160.0)*65000.0) + (fw_r/10.0)*(ws_g + 2*wu_g) + (1.0/160.0)*(ws_g + wm_g + 5*wu_g) + (fw_r/10.0 + 1.0/160.0)*sup_d
+    elif "الأعمدة" in it:
+        fw_r = 8.80
+        dc = (0.42*cr + 0.4428*sa + 0.8856*gr + (fw_r*0.025/10.0)*wo + (fw_r/12.0 + 1.0/160.0)*65000.0) + (fw_r/12.0)*(ws_g + 2*wu_g) + (1.0/160.0)*(ws_g + wm_g + 5*wu_g) + (fw_r/12.0 + 1.0/160.0)*sup_d
+    elif "السقوف" in it:
+        fw_r = 8.25
+        dc = (0.42*cr + 0.4428*sa + 0.8856*gr + (fw_r*0.025/10.0)*wo + (fw_r/10.0 + 1.0/160.0)*65000.0) + (fw_r/10.0)*(ws_g + 1*wu_g) + (1.0/160.0)*(ws_g + wm_g + 5*wu_g) + (fw_r/10.0 + 1.0/160.0)*sup_d
+    elif "الطابوق" in it:
+        dc = (0.46305*br + 0.099225*co + 0.26784*sa + 15000.0/3.5) + (ws_g + 5*wu_g + sup_d)/3.5
+    elif "حديد" in it:
+        u_lbl = "طن"
+        dc = (1.05*rb + 23100.0) + (ws_g + 4*wu_g + sup_d)/0.5
+    elif "الطرق" in it:
+        u_lbl = "م²"
+        dc = (0.24205*ap + 180000.0/200.0) + (2*ws_g + 4*wu_g + sup_d)/200.0
+    elif "الإنهاء" in it:
+        u_lbl = "م²"
+        dc = (0.027*gy + 12000.0/18.0) + (ws_g + 2*wu_g + sup_d)/18.0
+    elif "الأرضيات" in it:
+        u_lbl = "م²"
+        dc = (1.08*ce + 0.0189*co + 0.0648*sa + 10000.0/12.0) + (ws_g + 3*wu_g + sup_d)/12.0
+    else:
+        dc = (1.20*(sa*0.70) + 75000.0/160.0) + (3*wu_g + sup_d)/160.0
+
+    unit_p = dc * (1.0 + pm)
+    qty_v = wiz["qty"]
+    tot_p = unit_p * qty_v
+
+    # تصفير الفقرة والكمية للسماح بالسؤال عن فقرة ثانية ضمن نفس المشروع
+    done_item = wiz["item"]
+    wiz["item"] = None
+    wiz["qty"] = None
+
+    return (
+        f"✅ **نتيجة التسعير القياسي (الدليل القياسي العراقي — {wiz['gov']} {c['selected_year']}):**\n\n"
+        f"* **المشروع:** {wiz['building']} — **الفقرة:** {done_item}\n"
+        f"* **الكمية المحسوبة:** **{qty_v:,.2f} {u_lbl}**\n"
+        f"* **سعر الوحدة القياسي (شامل المواد والكادر والإشراف وربح {c['profit_pct']}%):** **{unit_p:,.0f} د.ع / {u_lbl}**\n"
+        f"* **الكلفة الإجمالية للفقرة:** **{tot_p:,.0f} د.ع**\n\n"
+        f"💬 تحب نحسب **فقرة ثانية** لنفس المشروع (مثلاً السقوف أو الطابوق أو الحديد)، لو عندك **سعر مقاول** تريد نقارنه ويا هذا السعر؟"
+    )
 
 
 # ==========================================
@@ -811,7 +1042,7 @@ with head_col2:
     if uploaded_logo is not None:
         st.image(uploaded_logo, width=130)
 
-st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_model_name}** (دقة التدريب: **{ai_r2_score}%**) | محرك التنبؤ الزمني: **Ridge Seasonal (2026–2030)** | المستشار الذكي: **المحرك المحلي + Google Gemini** | المرجع: **الدليل القياسي العراقي والمدونة العراقية (MBC 304)**")
+st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_model_name}** (دقة التدريب: **{ai_r2_score}%**) | محرك التنبؤ الزمني: **Ridge Seasonal (2026–2030)** | المستشار التفاعلي: **المحرك المحلي + Google Gemini** | المرجع: **الدليل القياسي العراقي والمدونة العراقية (MBC 304)**")
 st.divider()
 
 # ==========================================
@@ -1341,7 +1572,6 @@ with col2:
         actual_fw_ratio = (fw_area_m2 / final_qty) if final_qty > 0 else 0.0
         tot_wood_m3 = (fw_area_m2 * 0.025) / fw_reuse
 
-        # أيام الإنتاجية القياسية الدقيقة (تضمن ثبات سعر المتر المكعب سواء كان العدد 1 أو 100)
         fw_days_exact = ((fw_area_m2 / fw_prod) * floor_mult) if fw_area_m2 > 0 else 0.0
         pour_days_exact = (final_qty / 160.0)
         base_days_exact = fw_days_exact + pour_days_exact
@@ -1669,7 +1899,6 @@ with col2:
     total_part_price = direct_cost + profit_amount
     unit_price_final = total_part_price / final_qty if final_qty > 0 else 0.0
 
-    # تحديد رمز الفقرة بدقة (مع فصل الأعمدة=3 عن السقوف=4 والجسور=5)
     if "(1-1)" in item_choice:
         ic_val = 1
     elif "الأسس المسلحة" in item_choice:
@@ -1809,11 +2038,11 @@ with col2:
 st.divider()
 
 # ==========================================
-# 7. التبويبات المتكاملة: جدول الكميات + بوابة Gemini والكود العراقي + الأجور + التنبؤ
+# 7. التبويبات المتكاملة: جدول الكميات + بوابة Gemini الهجينة والمحادثة التفاعلية + الأجور + التنبؤ
 # ==========================================
 tab1, tab_ai, tab2, tab3 = st.tabs([
     "📋 جدول الكميات (BOQ) والتصدير (PDF + Excel + AutoCAD)",
-    "🏛️ فاحص الكود العراقي ومدقق أسعار المقاولين (AI)",
+    "🏛️ المستشار الذكي (المحادثة التفاعلية + مدقق المقاولين والكود)",
     "👷 جدول أجور العاملين الرسمي (18 محافظة)",
     "📈 منحنى التنبؤ بالأسعار (2026 - 2030)"
 ])
@@ -1972,13 +2201,13 @@ with tab1:
         st.info("ℹ️ جدول الكميات فارغ حالياً. أدخل أبعاد الفقرة في الأعلى ثم اضغط على زر (➕ إضافة هذه الفقرة إلى جدول الكميات الكلي للمشروع).")
 
 with tab_ai:
-    st.subheader("🏛️ بوابة الذكاء الاصطناعي الهجينة: مدقق أسعار المقاولين + فاحص الكود الإنشائي العراقي")
-    st.caption("يعمل هذا القسم بدقة 100% عبر ربط الأرقام المحسوبة من الدليل القياسي العراقي والمدونة العراقية (MBC 304) مع المحرك الاستشاري المدمج (بدون نت) أو Google Gemini المجاني.")
+    st.subheader("🏛️ بوابة الذكاء الاصطناعي الهجينة: المحادثة الهندسية التفاعلية + مدقق المقاولين والكود")
+    st.caption("يعمل هذا القسم عبر ربط بيانات الدليل القياسي العراقي والمدونة العراقية (MBC 304) مع المحرك المحلي المدمج (بدون نت) أو Google Gemini.")
 
     ai_c1, ai_c2 = st.columns([1.2, 1])
     with ai_c1:
         selected_ai_provider = st.selectbox(
-            "اختر محرك الذكاء الاصطناعي الاستشاري:",
+            "1️⃣ اختر محرك الذكاء الاصطناعي الاستشاري:",
             options=[
                 "المحرك الاستشاري المحلي المدمج (Offline — يعمل بدون إنترنت 100%)",
                 "Google Gemini (gemini-2.5-flash — مجاني مع إنترنت + مفتاح AI Studio)"
@@ -1990,80 +2219,169 @@ with tab_ai:
         if "بدون نت" not in selected_ai_provider:
             ai_api_key = st.text_input("أدخل مفتاح Gemini API (يبدأ بـ AIza...):", type="password", placeholder="AIzaSy...")
         else:
-            st.info("🟢 الوضع المحلي نشط: جميع القواعد الهندسية وحسابات الدليل القياسي تعمل بدون إنترنت.")
+            st.info("🟢 الوضع المحلي نشط: المحادثة التفاعلية والتدقيق يعملان بدون إنترنت.")
+
+    ai_interaction_mode = st.radio(
+        "2️⃣ اختر طريقة التفاعل مع المستشار الذكي:",
+        options=[
+            "💬 المحادثة الهندسية التفاعلية (يحاورك ويسألك خطوة بخطوة)",
+            "⚖️ التدقيق السريع المباشر (مقارنة سعر المقاول وفحص الكود)"
+        ],
+        horizontal=True
+    )
 
     st.markdown("---")
-    st.markdown("### ⚖️ مدقق ومقارن أسعار الشركات والمقاولين (مقابل الدليل القياسي العراقي)")
-    q_c1, q_c2 = st.columns([1, 1.5])
-    with q_c1:
-        contractor_quote = st.number_input(
-            f"أدخل سعر المقاول / الشركة المعروض (دينار / {unit_label}) ثم اضغط Enter:",
-            min_value=0.0, value=600000.0, step=5000.0,
-            key=f"contractor_quote_{unit_label}"
-        )
-    with q_c2:
-        user_ai_question = st.text_input(
-            "سؤالك الهندسي الإضافي للمستشار الذكي (اختياري):",
-            value="حلل سعر المقاول وقارنه مع الدليل القياسي العراقي والكود الإنشائي، وأعطني الحجة الهندسية للرد على صاحب الشركة."
-        )
 
-    if contractor_quote > 0:
-        diff_unit = contractor_quote - unit_price_final
-        diff_percent = (diff_unit / max(1.0, unit_price_final)) * 100.0
-        implied_margin = ((contractor_quote - direct_unit_cost) / max(1.0, direct_unit_cost)) * 100.0
-        total_overcharge = diff_unit * final_qty
+    # تجميع السياق الهندسي الحي لتمريره لكلا الوضعين
+    live_ctx = {
+        "item_choice": item_choice,
+        "spec_summary_ar": spec_summary_ar,
+        "selected_gov": selected_gov,
+        "selected_month": selected_month,
+        "selected_year": selected_year,
+        "dim_display_str": dim_display_str,
+        "final_qty": final_qty,
+        "unit_label": unit_label,
+        "direct_unit": direct_unit_cost,
+        "direct_cost": direct_cost,
+        "profit_pct": profit_pct,
+        "unit_price_final": unit_price_final,
+        "total_part_price": total_part_price,
+        "ai_unit_pred": ai_unit_pred,
+        "contractor_price": 0.0,
+        "code_warnings": code_warnings,
+        "code_specs": code_specs,
+        "p_cement_res": p_cement_res,
+        "p_cement_ord": p_cement_ord,
+        "p_sand": p_sand,
+        "p_gravel": p_gravel,
+        "p_rebar": p_rebar,
+        "p_brick_ord": p_brick_ord,
+        "p_wood": p_wood,
+        "p_asphalt": p_asphalt,
+        "p_gypsum": p_gypsum,
+        "p_ceramic": p_ceramic,
+        "w_skilled": w_skilled,
+        "w_unskilled": w_unskilled,
+        "w_engineer": w_engineer,
+        "w_admin": w_admin,
+        "w_guard": w_guard
+    }
 
-        cmp1, cmp2, cmp3, cmp4 = st.columns(4)
-        cmp1.metric(f"سعر المقاول المعروض ({unit_label})", f"{contractor_quote:,.0f} د.ع")
-        cmp2.metric(f"السعر القياسي العراقي ({unit_label})", f"{unit_price_final:,.0f} د.ع", f"الكلفة المباشرة: {direct_unit_cost:,.0f} د.ع")
-        cmp3.metric("الفرق للوحدة الواحدة", f"{diff_unit:+,.0f} د.ع", f"{diff_percent:+.1f}% عن القياسي")
-        cmp4.metric("الفرق الكلي للمشروع", f"{total_overcharge:+,.0f} د.ع", f"ربح المقاول الحقيقي: {implied_margin:.1f}%")
+    if "المحادثة الهندسية التفاعلية" in ai_interaction_mode:
+        ch_top1, ch_top2 = st.columns([3, 1])
+        with ch_top1:
+            st.markdown("### 💬 حوار مباشر مع المستشار الهندسي الذكي")
+            st.caption("اكتب بشكل طبيعي (مثلاً: *أريد أسعّر بناية متعددة الطوابق في المثنى* أو *عندي 12 عمود 40 في 80 ارتفاع 3.2*) وسيسألك المساعد ويجاوبك خطوة بخطوة:")
+        with ch_top2:
+            if st.button("🗑️ محادثة جديدة", key="reset_ai_chat"):
+                st.session_state.ai_chat_history = [
+                    {
+                        "role": "assistant",
+                        "content": (
+                            "أهلاً بك من جديد! تم بدء محادثة هندسية جديدة.\n\n"
+                            "تفضل كلي: **شنو نوع المنشأ** اللي تحب نسعّره أو نفحصه، وبأي **محافظة**؟"
+                        )
+                    }
+                ]
+                st.session_state.chat_wizard_state = {"building": None, "gov": None, "item": None, "qty": None}
+                st.rerun()
 
-        if diff_percent > 15:
-            st.error(f"🚨 السعر مبالغ فيه (+{diff_percent:.1f}% فوق الدليل القياسي) — زيادة غير مبررة قدرها {total_overcharge:+,.0f} د.ع")
-        elif diff_percent > 5:
-            st.warning(f"⚠️ السعر مرتفع نسبياً (+{diff_percent:.1f}% فوق الدليل القياسي) — فرق إجمالي {total_overcharge:+,.0f} د.ع")
-        elif diff_percent >= -10:
-            st.success(f"✅ السعر عادل ومطابق للدليل القياسي العراقي ({diff_percent:+.1f}%) — هامش ربح المقاول الحقيقي {implied_margin:.1f}%")
-        else:
-            st.info(f"🟡 السعر أقل من الكلفة القياسية ({diff_percent:.1f}%) — يرجى تدقيق جودة المواد ونسبة السمنت")
+        # أزرار بداية سريعة لتسهيل المحادثة بلمسة واحدة
+        qb1, qb2, qb3 = st.columns(3)
+        quick_prompt_clicked = None
+        with qb1:
+            if st.button("🏢 أريد أسعّر بناية خطوة بخطوة", key="qp_bldg"):
+                quick_prompt_clicked = "أريد أسعّر بناية متعددة الطوابق، اسألني خطوة بخطوة"
+        with qb2:
+            if st.button("💰 شنو أسعار النشرة في محافظتي؟", key="qp_prices"):
+                quick_prompt_clicked = f"شنو أسعار المواد وأجور العمال في محافظة {selected_gov} حالياً؟"
+        with qb3:
+            if st.button("📐 افحص الفقرة الحالية بالكود", key="qp_code"):
+                quick_prompt_clicked = f"افحصلي فقرة {item_choice} الحالية ({dim_display_str}) حسب الكود الإنشائي العراقي"
 
-    with st.expander("📐 بطاقة التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) للفقرة الحالية", expanded=True):
-        spec_df = pd.DataFrame({
-            "المعيار الهندسي في الكود العراقي": list(code_specs.keys()),
-            "القيمة / المتطلب القياسي": list(code_specs.values())
-        })
-        st.dataframe(spec_df, use_container_width=True, hide_index=True)
-        for p_msg in code_passed:
-            st.write(p_msg)
-        for w_msg in code_warnings:
-            st.warning(w_msg)
+        # عرض سجل المحادثة
+        for msg in st.session_state.ai_chat_history:
+            avatar_icon = "👷" if msg["role"] == "user" else "🏛️"
+            with st.chat_message(msg["role"], avatar=avatar_icon):
+                st.markdown(msg["content"])
 
-    if st.button("🧠 تشغيل التحليل الهندسي والتفاوضي بالذكاء الاصطناعي الآن"):
-        ctx = {
-            "item_choice": item_choice,
-            "spec_summary_ar": spec_summary_ar,
-            "selected_gov": selected_gov,
-            "selected_month": selected_month,
-            "selected_year": selected_year,
-            "dim_display_str": dim_display_str,
-            "final_qty": final_qty,
-            "unit_label": unit_label,
-            "direct_unit": direct_unit_cost,
-            "direct_cost": direct_cost,
-            "profit_pct": profit_pct,
-            "unit_price_final": unit_price_final,
-            "ai_unit_pred": ai_unit_pred,
-            "contractor_price": contractor_quote,
-            "code_warnings": code_warnings,
-            "code_specs": code_specs
-        }
-        with st.spinner("جاري إجراء التدقيق الهندسي والمالي..."):
-            ai_reply, active_engine_label = run_hybrid_ai_consultant(
-                selected_ai_provider, ai_api_key, user_ai_question, ctx
+        typed_chat_msg = st.chat_input("اكتب رسالتك أو جاوب المستشار الذكي هنا...")
+        incoming_msg = quick_prompt_clicked if quick_prompt_clicked else typed_chat_msg
+
+        if incoming_msg:
+            st.session_state.ai_chat_history.append({"role": "user", "content": incoming_msg})
+            with st.chat_message("user", avatar="👷"):
+                st.markdown(incoming_msg)
+
+            with st.chat_message("assistant", avatar="🏛️"):
+                with st.spinner("المستشار الهندسي يكتب الرد..."):
+                    bot_reply, used_chat_engine = run_interactive_chat_turn(
+                        selected_ai_provider, ai_api_key, incoming_msg,
+                        st.session_state.ai_chat_history, live_ctx, gov_df, timeline_df
+                    )
+                st.markdown(bot_reply)
+                st.caption(f"⚙️ {used_chat_engine}")
+
+            st.session_state.ai_chat_history.append({"role": "assistant", "content": bot_reply})
+            if quick_prompt_clicked:
+                st.rerun()
+
+    else:
+        st.markdown("### ⚖️ مدقق ومقارن أسعار الشركات والمقاولين (مقابل الدليل القياسي العراقي)")
+        q_c1, q_c2 = st.columns([1, 1.5])
+        with q_c1:
+            contractor_quote = st.number_input(
+                f"أدخل سعر المقاول / الشركة المعروض (دينار / {unit_label}) ثم اضغط Enter:",
+                min_value=0.0, value=600000.0, step=5000.0,
+                key=f"contractor_quote_{unit_label}"
             )
-        st.caption(f"✅ المحرك المُستخدم في التحليل: **{active_engine_label}**")
-        st.markdown(ai_reply)
+        with q_c2:
+            user_ai_question = st.text_input(
+                "سؤالك الهندسي الإضافي للمستشار الذكي (اختياري):",
+                value="حلل سعر المقاول وقارنه مع الدليل القياسي العراقي والكود الإنشائي، وأعطني الحجة الهندسية للرد على صاحب الشركة."
+            )
+
+        if contractor_quote > 0:
+            diff_unit = contractor_quote - unit_price_final
+            diff_percent = (diff_unit / max(1.0, unit_price_final)) * 100.0
+            implied_margin = ((contractor_quote - direct_unit_cost) / max(1.0, direct_unit_cost)) * 100.0
+            total_overcharge = diff_unit * final_qty
+
+            cmp1, cmp2, cmp3, cmp4 = st.columns(4)
+            cmp1.metric(f"سعر المقاول المعروض ({unit_label})", f"{contractor_quote:,.0f} د.ع")
+            cmp2.metric(f"السعر القياسي العراقي ({unit_label})", f"{unit_price_final:,.0f} د.ع", f"الكلفة المباشرة: {direct_unit_cost:,.0f} د.ع")
+            cmp3.metric("الفرق للوحدة الواحدة", f"{diff_unit:+,.0f} د.ع", f"{diff_percent:+.1f}% عن القياسي")
+            cmp4.metric("الفرق الكلي للمشروع", f"{total_overcharge:+,.0f} د.ع", f"ربح المقاول الحقيقي: {implied_margin:.1f}%")
+
+            if diff_percent > 15:
+                st.error(f"🚨 السعر مبالغ فيه (+{diff_percent:.1f}% فوق الدليل القياسي) — زيادة غير مبررة قدرها {total_overcharge:+,.0f} د.ع")
+            elif diff_percent > 5:
+                st.warning(f"⚠️ السعر مرتفع نسبياً (+{diff_percent:.1f}% فوق الدليل القياسي) — فرق إجمالي {total_overcharge:+,.0f} د.ع")
+            elif diff_percent >= -10:
+                st.success(f"✅ السعر عادل ومطابق للدليل القياسي العراقي ({diff_percent:+.1f}%) — هامش ربح المقاول الحقيقي {implied_margin:.1f}%")
+            else:
+                st.info(f"🟡 السعر أقل من الكلفة القياسية ({diff_percent:.1f}%) — يرجى تدقيق جودة المواد ونسبة السمنت")
+
+        with st.expander("📐 بطاقة التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) للفقرة الحالية", expanded=True):
+            spec_df = pd.DataFrame({
+                "المعيار الهندسي في الكود العراقي": list(code_specs.keys()),
+                "القيمة / المتطلب القياسي": list(code_specs.values())
+            })
+            st.dataframe(spec_df, use_container_width=True, hide_index=True)
+            for p_msg in code_passed:
+                st.write(p_msg)
+            for w_msg in code_warnings:
+                st.warning(w_msg)
+
+        if st.button("🧠 تشغيل التحليل الهندسي والتفاوضي بالذكاء الاصطناعي الآن"):
+            live_ctx["contractor_price"] = contractor_quote
+            with st.spinner("جاري إجراء التدقيق الهندسي والمالي..."):
+                ai_reply, active_engine_label = run_hybrid_ai_consultant(
+                    selected_ai_provider, ai_api_key, user_ai_question, live_ctx
+                )
+            st.caption(f"✅ المحرك المُستخدم في التحليل: **{active_engine_label}**")
+            st.markdown(ai_reply)
 
 with tab2:
     st.subheader("👷 جدول أجور العاملين والكادر الهندسي الرسمي (18 محافظة عراقية - 2026)")
