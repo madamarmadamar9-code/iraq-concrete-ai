@@ -299,6 +299,10 @@ def load_ai_and_data():
         "mae": 95,
         "features": list(Xf_ai.columns)
     }
+    try:
+        joblib.dump(bundle, 'concrete_ai_model.pkl')
+    except Exception:
+        pass
     return bundle, forecast_df, gov_df
 
 ai_bundle, timeline_df, gov_df = load_ai_and_data()
@@ -317,7 +321,7 @@ if 'boq_list' not in st.session_state:
     st.session_state.boq_list = []
 
 # ==========================================
-# 3. محرك التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) + بوابة الذكاء الاصطناعي
+# 3. محرك التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) + بوابة Gemini الهجينة
 # ==========================================
 def audit_iraqi_structural_code(
     item_choice, count_num, length_m, width_m, thickness_cm,
@@ -538,50 +542,8 @@ def run_hybrid_ai_consultant(provider, api_key, user_question, context_data):
                 ans = data["candidates"][0]["content"]["parts"][0]["text"]
                 return ans, "Google Gemini 2.5 Flash (مربوط بالمحرك القياسي العراقي)"
 
-        elif "ChatGPT" in provider:
-            url = "https://api.openai.com/v1/chat/completions"
-            body = json.dumps({
-                "model": "gpt-4o-mini",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_payload}
-                ],
-                "temperature": 0.2
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                url, data=body,
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key.strip()}"},
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                ans = data["choices"][0]["message"]["content"]
-                return ans, "OpenAI ChatGPT GPT-4o (مربوط بالمحرك القياسي العراقي)"
-
-        elif "Claude" in provider:
-            url = "https://api.anthropic.com/v1/messages"
-            body = json.dumps({
-                "model": "claude-3-5-sonnet-latest",
-                "max_tokens": 1200,
-                "system": system_prompt,
-                "messages": [{"role": "user", "content": user_payload}]
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                url, data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "x-api-key": api_key.strip(),
-                    "anthropic-version": "2023-06-01"
-                },
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                ans = data["content"][0]["text"]
-                return ans, "Anthropic Claude 3.5 Sonnet (مربوط بالمحرك القياسي العراقي)"
-
     except Exception as e:
-        fallback_note = f"> ⚠️ **تنبيه الاتصال:** تعذر الاتصال بخادم ({provider}) بسبب عدم توفر الإنترنت أو عدم صلاحية المفتاح (`{e}`)، لذا تم التبديل تلقائياً إلى **المحرك المحلي المدمج بدون إنترنت**:\n\n"
+        fallback_note = f"> ⚠️ **تنبيه الاتصال:** تعذر الاتصال بخادم Google Gemini بسبب عدم توفر الإنترنت أو عدم صلاحية المفتاح (`{e}`)، لذا تم التبديل تلقائياً إلى **المحرك المحلي المدمج بدون إنترنت**:\n\n"
         return fallback_note + offline_report, "التشغيل التلقائي الاحتياطي (Offline Iraqi Expert)"
 
     return offline_report, "المحرك الاستشاري المحلي المدمج (Offline)"
@@ -852,7 +814,7 @@ with head_col2:
     if uploaded_logo is not None:
         st.image(uploaded_logo, width=130)
 
-st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_model_name}** (دقة التدريب: **{ai_r2_score}%**) | محرك التنبؤ الزمني: **Ridge Seasonal (2026–2030)** | المرجع: **الدليل القياسي العراقي والمدونة العراقية للخرسانة المسلحة (MBC 304)**")
+st.info(f"🤖 محرك الذكاء الاصطناعي المعتمد: **{ai_model_name}** (دقة التدريب: **{ai_r2_score}%**) | محرك التنبؤ الزمني: **Ridge Seasonal (2026–2030)** | المستشار الذكي: **المحرك المحلي + Google Gemini** | المرجع: **الدليل القياسي العراقي والمدونة العراقية (MBC 304)**")
 st.divider()
 
 # ==========================================
@@ -1850,7 +1812,7 @@ with col2:
 st.divider()
 
 # ==========================================
-# 7. التبويبات المتكاملة: جدول الكميات + بوابة الذكاء الاصطناعي والكود العراقي + الأجور + التنبؤ
+# 7. التبويبات المتكاملة: جدول الكميات + بوابة Gemini والكود العراقي + الأجور + التنبؤ
 # ==========================================
 tab1, tab_ai, tab2, tab3 = st.tabs([
     "📋 جدول الكميات (BOQ) والتصدير (PDF + Excel + AutoCAD)",
@@ -2014,7 +1976,7 @@ with tab1:
 
 with tab_ai:
     st.subheader("🏛️ بوابة الذكاء الاصطناعي الهجينة: مدقق أسعار المقاولين + فاحص الكود الإنشائي العراقي")
-    st.caption("يعمل هذا القسم بدقة 100% عبر ربط الأرقام المحسوبة من الدليل القياسي العراقي والمدونة العراقية (MBC 304) مع المحرك الاستشاري المدمج (بدون نت) أو نماذج Gemini / ChatGPT / Claude.")
+    st.caption("يعمل هذا القسم بدقة 100% عبر ربط الأرقام المحسوبة من الدليل القياسي العراقي والمدونة العراقية (MBC 304) مع المحرك الاستشاري المدمج (بدون نت) أو Google Gemini المجاني.")
 
     ai_c1, ai_c2 = st.columns([1.2, 1])
     with ai_c1:
@@ -2022,16 +1984,14 @@ with tab_ai:
             "اختر محرك الذكاء الاصطناعي الاستشاري:",
             options=[
                 "المحرك الاستشاري المحلي المدمج (Offline — يعمل بدون إنترنت 100%)",
-                "Google Gemini (gemini-2.5-flash — يتطلب إنترنت + مفتاح API)",
-                "OpenAI ChatGPT (gpt-4o-mini — يتطلب إنترنت + مفتاح API)",
-                "Anthropic Claude (claude-3-5-sonnet — يتطلب إنترنت + مفتاح API)"
+                "Google Gemini (gemini-2.5-flash — مجاني مع إنترنت + مفتاح AI Studio)"
             ],
             index=0
         )
     with ai_c2:
         ai_api_key = ""
         if "بدون نت" not in selected_ai_provider:
-            ai_api_key = st.text_input("أدخل مفتاح API للمنصة المختارة (أو اتركه فارغاً للتشغيل المحلي بدون نت):", type="password", placeholder="AIza... / sk-...")
+            ai_api_key = st.text_input("أدخل مفتاح Gemini API (يبدأ بـ AIza...):", type="password", placeholder="AIzaSy...")
         else:
             st.info("🟢 الوضع المحلي نشط: جميع القواعد الهندسية وحسابات الدليل القياسي تعمل بدون إنترنت.")
 
@@ -2040,8 +2000,9 @@ with tab_ai:
     q_c1, q_c2 = st.columns([1, 1.5])
     with q_c1:
         contractor_quote = st.number_input(
-            f"أدخل سعر المقاول / الشركة المعروض (دينار / {unit_label}):",
-            min_value=0.0, value=600000.0, step=5000.0
+            f"أدخل سعر المقاول / الشركة المعروض (دينار / {unit_label}) ثم اضغط Enter:",
+            min_value=0.0, value=600000.0, step=5000.0,
+            key=f"contractor_quote_{unit_label}"
         )
     with q_c2:
         user_ai_question = st.text_input(
@@ -2060,6 +2021,15 @@ with tab_ai:
         cmp2.metric(f"السعر القياسي العراقي ({unit_label})", f"{unit_price_final:,.0f} د.ع", f"الكلفة المباشرة: {direct_unit_cost:,.0f} د.ع")
         cmp3.metric("الفرق للوحدة الواحدة", f"{diff_unit:+,.0f} د.ع", f"{diff_percent:+.1f}% عن القياسي")
         cmp4.metric("الفرق الكلي للمشروع", f"{total_overcharge:+,.0f} د.ع", f"ربح المقاول الحقيقي: {implied_margin:.1f}%")
+
+        if diff_percent > 15:
+            st.error(f"🚨 السعر مبالغ فيه (+{diff_percent:.1f}% فوق الدليل القياسي) — زيادة غير مبررة قدرها {total_overcharge:+,.0f} د.ع")
+        elif diff_percent > 5:
+            st.warning(f"⚠️ السعر مرتفع نسبياً (+{diff_percent:.1f}% فوق الدليل القياسي) — فرق إجمالي {total_overcharge:+,.0f} د.ع")
+        elif diff_percent >= -10:
+            st.success(f"✅ السعر عادل ومطابق للدليل القياسي العراقي ({diff_percent:+.1f}%) — هامش ربح المقاول الحقيقي {implied_margin:.1f}%")
+        else:
+            st.info(f"🟡 السعر أقل من الكلفة القياسية ({diff_percent:.1f}%) — يرجى تدقيق جودة المواد ونسبة السمنت")
 
     with st.expander("📐 بطاقة التدقيق بالمدونة العراقية للخرسانة المسلحة (MBC 304 / ACI 318) للفقرة الحالية", expanded=True):
         spec_df = pd.DataFrame({
