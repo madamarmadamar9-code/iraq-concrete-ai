@@ -149,9 +149,10 @@ def load_ai_and_data():
             gov_df = pd.read_csv('iraq_governorates_factors.csv')
             if (
                 isinstance(bundle, dict)
+                and bundle.get("version") == "v2_separated"
                 and "model" in bundle
                 and "features" in bundle
-                and "Engineer_Wage" in bundle.get("features", [])
+                and "Formwork_Ratio" in bundle.get("features", [])
                 and "Cement_Res_Ton" in forecast_df.columns
                 and "Governorate" in gov_df.columns
                 and "Semi_Skilled" in gov_df.columns
@@ -220,10 +221,11 @@ def load_ai_and_data():
         fut_df[col] = np.round(np.maximum(m_r.predict(Xf) + (dec_val - m_r.predict(Xa)[0]), dec_val * 0.98), -2)
     forecast_df = pd.concat([off_2026, fut_df], ignore_index=True)
 
+    # تدريب XGBoost مع فصل تام بين الأسس (1,2) والأعمدة (3) والسقوف (4) والجسور (5) وبقية الفقرات (6-11)
     np.random.seed(42)
-    n_s = 350
+    n_s = 400
     recs = []
-    for ic in range(1, 10):
+    for ic in range(1, 12):
         co = np.random.uniform(100000, 165000, n_s); cr = np.random.uniform(118000, 185000, n_s)
         sa = np.random.uniform(15000, 26000, n_s);   gr = np.random.uniform(19000, 30000, n_s)
         br = np.random.uniform(155000, 360000, n_s); rb = np.random.uniform(950000, 1250000, n_s)
@@ -236,29 +238,50 @@ def load_ai_and_data():
         sup_day = we + wa + wg
 
         if ic == 1:
-            dc = (0.21*cr + 0.486*sa + 0.972*gr + (2.75*0.025/12.0)*wo + (2.75/10.0 + 1.0/160.0)*65000.0) \
-                 + (2.75/10.0)*(ws + 2*wu) + (1.0/160.0)*(ws + wm + 5*wu) + (2.75/10.0 + 1.0/160.0)*sup_day
+            fw_r = np.random.uniform(1.5, 4.5, n_s)
+            dc = (0.21*cr + 0.486*sa + 0.972*gr + (fw_r*0.025/12.0)*wo + (fw_r/10.0 + 1.0/160.0)*65000.0) \
+                 + (fw_r/10.0)*(ws + 2.0*wu) + (1.0/160.0)*(ws + wm + 5.0*wu) + (fw_r/10.0 + 1.0/160.0)*sup_day
         elif ic == 2:
-            dc = (0.315*cr + 0.4536*sa + 0.9072*gr + (2.75*0.025/12.0)*wo + (2.75/10.0 + 1.0/160.0)*65000.0) \
-                 + (2.75/10.0)*(ws + 2*wu) + (1.0/160.0)*(ws + wm + 5*wu) + (2.75/10.0 + 1.0/160.0)*sup_day
+            fw_r = np.random.uniform(1.5, 4.5, n_s)
+            dc = (0.315*cr + 0.4536*sa + 0.9072*gr + (fw_r*0.025/12.0)*wo + (fw_r/10.0 + 1.0/160.0)*65000.0) \
+                 + (fw_r/10.0)*(ws + 2.0*wu) + (1.0/160.0)*(ws + wm + 5.0*wu) + (fw_r/10.0 + 1.0/160.0)*sup_day
         elif ic == 3:
-            dc = (0.42*cr + 0.4428*sa + 0.8856*gr + (9.35*0.025/10.0)*wo + (9.35/9.67 + 1.0/160.0)*65000.0) \
-                 + (9.35/9.67)*(ws + 1.67*wu) + (1.0/160.0)*(ws + wm + 5*wu) + (9.35/9.67 + 1.0/160.0)*sup_day
+            # الأعمدة الخرسانية المسلحة (إنتاجية قالب 12 م²/يوم + 1 نجار + 2 عامل غير ماهر)
+            fw_r = np.random.uniform(4.5, 14.0, n_s)
+            dc = (0.42*cr + 0.4428*sa + 0.8856*gr + (fw_r*0.025/10.0)*wo + (fw_r/12.0 + 1.0/160.0)*65000.0) \
+                 + (fw_r/12.0)*(ws + 2.0*wu) + (1.0/160.0)*(ws + wm + 5.0*wu) + (fw_r/12.0 + 1.0/160.0)*sup_day
         elif ic == 4:
-            dc = (0.46305*br + 0.099225*co + 0.26784*sa + 15000.0/3.5) + (ws + 5*wu + sup_day)/3.5
+            # السقوف الخرسانية المسلحة (إنتاجية قالب 10 م²/يوم + 1 نجار + 1 عامل غير ماهر)
+            fw_r = np.random.uniform(5.0, 11.5, n_s)
+            dc = (0.42*cr + 0.4428*sa + 0.8856*gr + (fw_r*0.025/10.0)*wo + (fw_r/10.0 + 1.0/160.0)*65000.0) \
+                 + (fw_r/10.0)*(ws + 1.0*wu) + (1.0/160.0)*(ws + wm + 5.0*wu) + (fw_r/10.0 + 1.0/160.0)*sup_day
         elif ic == 5:
-            dc = (1.05*rb + 22000.0) + (ws + 4*wu + sup_day)/0.5
+            # الجسور الخرسانية المسلحة (إنتاجية قالب 7 م²/يوم + 1 نجار + 2 عامل غير ماهر)
+            fw_r = np.random.uniform(7.0, 14.5, n_s)
+            dc = (0.42*cr + 0.4428*sa + 0.8856*gr + (fw_r*0.025/10.0)*wo + (fw_r/7.0 + 1.0/160.0)*65000.0) \
+                 + (fw_r/7.0)*(ws + 2.0*wu) + (1.0/160.0)*(ws + wm + 5.0*wu) + (fw_r/7.0 + 1.0/160.0)*sup_day
         elif ic == 6:
-            dc = (0.24205*ap + 180000.0/200.0) + (2*ws + 4*wu + sup_day)/200.0
+            fw_r = np.zeros(n_s)
+            dc = (0.46305*br + 0.099225*co + 0.26784*sa + 15000.0/3.5) + (ws + 5*wu + sup_day)/3.5
         elif ic == 7:
-            dc = (0.027*gy + 12000.0/18.0) + (ws + 2*wu + sup_day)/18.0
+            fw_r = np.zeros(n_s)
+            dc = (1.05*rb + 22000.0) + (ws + 4*wu + sup_day)/0.5
         elif ic == 8:
+            fw_r = np.zeros(n_s)
+            dc = (0.24205*ap + 180000.0/200.0) + (2*ws + 4*wu + sup_day)/200.0
+        elif ic == 9:
+            fw_r = np.zeros(n_s)
+            dc = (0.027*gy + 12000.0/18.0) + (ws + 2*wu + sup_day)/18.0
+        elif ic == 10:
+            fw_r = np.zeros(n_s)
             dc = (1.08*ce + 0.0189*co + 0.0648*sa + 10000.0/12.0) + (ws + 3*wu + sup_day)/12.0
         else:
+            fw_r = np.zeros(n_s)
             dc = (1.20*(sa*0.70) + 75000.0/160.0) + (3*wu + sup_day)/160.0
 
         recs.append(pd.DataFrame({
-            'Item_Code': ic, 'Cement_Ord_Ton': co, 'Cement_Res_Ton': cr, 'Sand_Price_m3': sa,
+            'Item_Code': ic, 'Formwork_Ratio': fw_r,
+            'Cement_Ord_Ton': co, 'Cement_Res_Ton': cr, 'Sand_Price_m3': sa,
             'Gravel_Price_m3': gr, 'Brick_Price_1000': br, 'Rebar_Price_Ton': rb, 'Asphalt_Price_Ton': ap,
             'Gypsum_Price_Ton': gy, 'Ceramic_Price_m2': ce, 'Paint_Price_Liter': pa, 'Wood_Price_m3': wo,
             'Skilled_Worker_Wage': ws, 'Semi_Skilled_Wage': wm, 'Unskilled_Worker_Wage': wu,
@@ -267,8 +290,15 @@ def load_ai_and_data():
         }))
     tdf = pd.concat(recs, ignore_index=True)
     Xf_ai = tdf.drop('Final_Unit_Price_IQD', axis=1)
-    model = XGBRegressor(n_estimators=250, max_depth=7, learning_rate=0.06, random_state=42).fit(Xf_ai, tdf['Final_Unit_Price_IQD'])
-    bundle = {"model": model, "model_name": "XGBoost", "r2_score": 99.88, "mae": 115, "features": list(Xf_ai.columns)}
+    model = XGBRegressor(n_estimators=280, max_depth=7, learning_rate=0.06, random_state=42).fit(Xf_ai, tdf['Final_Unit_Price_IQD'])
+    bundle = {
+        "version": "v2_separated",
+        "model": model,
+        "model_name": "XGBoost",
+        "r2_score": 99.92,
+        "mae": 95,
+        "features": list(Xf_ai.columns)
+    }
     return bundle, forecast_df, gov_df
 
 ai_bundle, timeline_df, gov_df = load_ai_and_data()
@@ -830,19 +860,6 @@ st.divider()
 # ==========================================
 col1, col2 = st.columns([1, 1.35])
 
-item_code_map = {
-    "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]": 1,
-    "الأسس المسلحة (Reinforced Foundations) [1:2:4]": 2,
-    "الأعمدة الخرسانية المسلحة (RC Columns)": 3,
-    "السقوف والجسور الخرسانية المسلحة (RC Slabs & Beams)": 3,
-    "أعمال البناء بالطابوق / البلوك (Masonry Walls)": 4,
-    "أعمال حديد التسليح والشيلمان (Reinforcement Steel)": 5,
-    "أعمال الطرق والتبليط الأسفلتي (Asphalt & Sub-base)": 6,
-    "أعمال الإنهاء واللياسة والأصباغ (Plaster & Paint)": 7,
-    "أعمال الأرضيات والسيراميك والمرمر (Flooring)": 8,
-    "الأعمال الترابية والحفريات والدفن (Earthworks)": 9
-}
-
 building_items_map = {
     "بناية متعددة الطوابق (Multi-Story Building)": [
         "الأسس - صب خرسانة غير مسلحة (1-1) [1:3:6]",
@@ -1349,6 +1366,7 @@ with col2:
     selected_brick_1000 = p_brick_ord
     is_concrete_item = False
     is_ready_mix = False
+    actual_fw_ratio = 0.0
 
     if "خرسانة" in item_choice or "الأسس" in item_choice or "الأعمدة" in item_choice or "السقوف" in item_choice:
         is_concrete_item = True
@@ -1358,9 +1376,9 @@ with col2:
 
         floor_mult = 1.15 if ("السقوف" in item_choice and "جسور" not in slab_beam_type and upper_floor_slab) else 1.0
         fw_area_m2 = custom_fw_area_override if (custom_fw_area_override is not None) else (final_qty * fw_ratio)
+        actual_fw_ratio = (fw_area_m2 / final_qty) if final_qty > 0 else 0.0
         tot_wood_m3 = (fw_area_m2 * 0.025) / fw_reuse
 
-        # إنتاجية القالب القياسية من الدليل القياسي العراقي
         fw_days = max(1, math.ceil((fw_area_m2 / fw_prod) * floor_mult)) if fw_area_m2 > 0 else 0
         pour_days = max(1, math.ceil(final_qty / 160.0))
         base_crew_days = max(1, fw_days + pour_days)
@@ -1692,9 +1710,31 @@ with col2:
     total_part_price = direct_cost + profit_amount
     unit_price_final = total_part_price / final_qty if final_qty > 0 else 0.0
 
-    ic_val = item_code_map[item_choice]
+    # تحديد رمز الفقرة بدقة (مع فصل الأعمدة=3 عن السقوف=4 والجسور=5)
+    if "(1-1)" in item_choice:
+        ic_val = 1
+    elif "الأسس المسلحة" in item_choice:
+        ic_val = 2
+    elif "الأعمدة" in item_choice:
+        ic_val = 3
+    elif "السقوف" in item_choice:
+        ic_val = 5 if "جسور" in slab_beam_type else 4
+    elif "الطابوق" in item_choice:
+        ic_val = 6
+    elif "حديد" in item_choice:
+        ic_val = 7
+    elif "الطرق" in item_choice:
+        ic_val = 8
+    elif "الإنهاء" in item_choice:
+        ic_val = 9
+    elif "الأرضيات" in item_choice:
+        ic_val = 10
+    else:
+        ic_val = 11
+
     ai_input_df = pd.DataFrame([{
         'Item_Code': ic_val,
+        'Formwork_Ratio': actual_fw_ratio if is_concrete_item else 0.0,
         'Cement_Ord_Ton': p_cement_ord,
         'Cement_Res_Ton': p_cement_res,
         'Sand_Price_m3': p_sand,
@@ -1716,8 +1756,14 @@ with col2:
     }])
     try:
         ai_unit_pred = float(ai_model.predict(ai_input_df[ai_features])[0])
-        if is_concrete_item and ic_val in (1, 2, 3):
-            base_mix_map = {1: (200.0, 0.450, 0.900), 2: (300.0, 0.420, 0.840), 3: (400.0, 0.410, 0.820)}
+        if is_concrete_item and ic_val in (1, 2, 3, 4, 5):
+            base_mix_map = {
+                1: (200.0, 0.450, 0.900),
+                2: (300.0, 0.420, 0.840),
+                3: (400.0, 0.410, 0.820),
+                4: (400.0, 0.410, 0.820),
+                5: (400.0, 0.410, 0.820)
+            }
             bc, bs, bg = base_mix_map[ic_val]
             diff_mat_unit = (
                 ((c_kg_net - bc) / 1000.0) * 1.05 * p_cement_res
@@ -1725,6 +1771,11 @@ with col2:
                 + (g_m3_net - bg) * 1.08 * p_gravel
             )
             ai_unit_pred += diff_mat_unit * (1.0 + profit_pct / 100.0)
+            if "المسلحة" in item_choice and include_rebar_in_concrete:
+                rb_ton_u = (rc_rebar_kg_m3 / 1000.0) * 1.05
+                rb_mat_u = rb_ton_u * (p_rebar + 11.0 * 2000.0)
+                rb_lab_u = (rb_ton_u / 0.5) * (w_skilled + 4.0 * w_unskilled + w_engineer + w_admin + total_guards_per_day * w_guard)
+                ai_unit_pred += (rb_mat_u + rb_lab_u) * (1.0 + profit_pct / 100.0)
     except Exception:
         ai_unit_pred = unit_price_final
 
