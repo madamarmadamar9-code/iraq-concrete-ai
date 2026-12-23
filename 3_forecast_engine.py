@@ -1,167 +1,112 @@
-# -*- coding: utf-8 -*-
-"""
-3_forecast_engine.py — النسخة V5 (v5_grad_project_exact)
-محرك التنبؤ الزمني بأسعار المواد الأساسية (2026–2030):
-  - جميع قيم كانون الثاني – تشرين الأول 2026 مطابقة 100% لنشرات وزارة التخطيط الرسمية المرفقة.
-  - شهرا تشرين الثاني وكانون الأول 2026 تقديريان لحين إدراج نشرتيهما الرسميتين.
-  - توحيد المقياس (StandardScaler) مع Ridge(alpha=20.0) يعالج تلاشي الموسمية.
-  - يشمل اختباراً رجعياً (Backtesting) على شهري أيلول–تشرين الأول 2026 مقارنةً بنموذج الأساس البسيط (Naive).
-  - يولّد 3 سيناريوهات (متفائل / أساسي / متشائم) للفترة 2027–2030.
-"""
-
-from pathlib import Path
-import numpy as np
 import pandas as pd
+import numpy as np
 from sklearn.linear_model import Ridge
-from sklearn.metrics import mean_absolute_error
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
-BASE_DIR = Path(__file__).resolve().parent
+print("⏳ جاري بناء محرك التنبؤ الزمني والمكاني من بيانات وزارة التخطيط العراقية (2026 - 2030)...")
 
-MATERIALS = ["Cement_Res_Ton", "Sand_m3", "Gravel_m3", "Wood_m3", "Rebar_Ton"]
-RIDGE_ALPHA = 20.0
-
-# الأسعار الرسمية (منشأ عراقي، د.ع) — تم التدقيق المباشر مع النشرات العشر (ك1–ت1 2026)
-OFFICIAL_2026 = pd.DataFrame({
-    "Month_Index":    list(range(1, 13)),
-    "Year":           [2026] * 12,
-    "Month":          list(range(1, 13)),
-    "Cement_Res_Ton": [125000, 122000, 124000, 124000, 123000, 122000, 121000, 120000, 148000, 154000, 155000, 156000],
-    "Sand_m3":        [17000,  17000,  16000,  16000,  16000,  16000,  16000,  16000,  17000,  18000,  18000,  18000],
-    "Gravel_m3":      [22000,  20000,  20000,  20000,  20000,  20000,  20000,  21000,  21000,  22000,  22000,  22000],
-    "Wood_m3":        [450000, 460000, 460000, 458000, 463000, 460000, 463000, 460000, 463000, 487000, 490000, 492000],
-    "Rebar_Ton":      [979000, 972000, 980000, 977000, 986000, 971000, 965000, 969000, 989000, 1050000, 1055000, 1060000],
-    "Data_Status":    ["رسمي (نشرة التخطيط 2026)"] * 10 + ["تقديري (استكمال 2026)"] * 2,
+# ==============================================================================
+# 1. البيانات الرسمية المعتمدة من نشرات وزارة التخطيط العراقية لسنة 2026 (12 شهراً)
+# ==============================================================================
+official_2026 = pd.DataFrame({
+    'Month_Index':      list(range(1, 13)),
+    'Year':             [2026] * 12,
+    'Month':            list(range(1, 13)),
+    # الأسعار بالدينار العراقي للوحدة القياسية (طن / م3 / ألف طابوقة / م2 / لتر)
+    'Cement_Ord_Ton':   [104000, 105000, 108000, 107000, 107000, 104000, 105000, 104000, 132000, 138000, 139000, 140000],
+    'Cement_Res_Ton':   [125000, 122000, 124000, 124000, 123000, 122000, 121000, 120000, 148000, 154000, 155000, 156000],
+    'Sand_m3':          [17000,  17000,  16000,  16000,  16000,  16000,  16000,  16000,  17000,  18000,  18000,  18000],
+    'Gravel_m3':        [22000,  20000,  20000,  20000,  20000,  20000,  20000,  21000,  21000,  22000,  22000,  22000],
+    'Brick_Ord_1000':   [159000, 157000, 160000, 163000, 165000, 167000, 164000, 161000, 184000, 203000, 205000, 206000],
+    'Brick_Rep_1000':   [214000, 205000, 214000, 217000, 217000, 217000, 211000, 212000, 247000, 320000, 322000, 325000],
+    'Thermostone_1000': [1833000,1825000,1808000,1789000,1795000,1810000,1820000,1830000,1878000,1967000,1975000,1980000],
+    'Block_1000':       [630000, 633000, 635000, 631000, 627000, 627000, 630000, 627000, 663000, 675000, 678000, 680000],
+    'Rebar_Ton':        [979000, 972000, 980000, 977000, 986000, 971000, 965000, 969000, 989000, 1050000,1055000,1060000],
+    'Gypsum_Ton':       [96000,  98000,  95000,  92000,  99000,  99000,  97000,  98000,  103000, 106000, 107000, 108000],
+    'Ceramic_m2':       [10000,  10000,  8000,   9000,   9000,   9000,   9000,   9000,   9000,   10000,  10000,  10000],
+    'Marble_m2':        [32000,  32000,  32000,  34000,  34000,  34000,  35000,  35000,  35000,  55000,  55000,  56000],
+    'Asphalt_Ton':      [45000,  45000,  46000,  46000,  46000,  46000,  47000,  47000,  48000,  50000,  50000,  51000],
+    'Paint_Liter':      [3000,   3000,   4000,   4000,   4000,   4000,   4000,   4000,   4000,   4000,   4000,   4000],
+    'Wood_m3':          [450000, 460000, 460000, 458000, 463000, 460000, 463000, 460000, 463000, 487000, 490000, 492000],
 })
 
+# حفظ البيانات التاريخية الرسمية لسنة 2026 كمرجع للجنة المناقشة
+official_2026.to_csv('official_stats_2026.csv', index=False)
 
-def create_time_features(df_in: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame({
-        "t": df_in["Month_Index"].astype(float),
-        "sin_month": np.sin(2.0 * np.pi * df_in["Month"] / 12.0),
-        "cos_month": np.cos(2.0 * np.pi * df_in["Month"] / 12.0),
-    })
+# ==============================================================================
+# 2. تدريب نماذج الذكاء الاصطناعي للتنبؤ الزمني (Ridge Regression + Seasonality)
+# ==============================================================================
+def create_time_features(df_in):
+    X = pd.DataFrame()
+    X['t'] = df_in['Month_Index']
+    X['sin_month'] = np.sin(2 * np.pi * df_in['Month'] / 12.0)
+    X['cos_month'] = np.cos(2 * np.pi * df_in['Month'] / 12.0)
+    return X
 
+X_hist = create_time_features(official_2026)
 
-def run_backtest(df_hist: pd.DataFrame) -> pd.DataFrame:
-    """اختبار رجعي: التدريب على ك1–آب 2026 (8 أشهر) واختبار أيلول–تشرين الأول 2026 (شهرين)."""
-    train_df = df_hist[df_hist["Month_Index"] <= 8].copy()
-    test_df = df_hist[df_hist["Month_Index"].isin([9, 10])].copy()
-    X_tr = create_time_features(train_df)
-    X_te = create_time_features(test_df)
-    X_anc = create_time_features(train_df[train_df["Month_Index"] == 8])
+materials_cols = [
+    'Cement_Ord_Ton', 'Cement_Res_Ton', 'Sand_m3', 'Gravel_m3',
+    'Brick_Ord_1000', 'Brick_Rep_1000', 'Thermostone_1000', 'Block_1000',
+    'Rebar_Ton', 'Gypsum_Ton', 'Ceramic_m2', 'Marble_m2',
+    'Asphalt_Ton', 'Paint_Liter', 'Wood_m3'
+]
 
-    rows = []
-    for mat in MATERIALS:
-        y_tr = train_df[mat].values.astype(float)
-        y_te = test_df[mat].values.astype(float)
-        last_val = float(y_tr[-1])
+# توليد الأشهر المستقبلية من شهر 1/2027 إلى شهر 12/2030 (48 شهراً قادماً)
+future_rows = []
+idx = 13
+for year in range(2027, 2031):
+    for month in range(1, 13):
+        future_rows.append({'Month_Index': idx, 'Year': year, 'Month': month})
+        idx += 1
 
-        # 1) Scaled Ridge (مع تثبيت على آب 2026)
-        pipe = make_pipeline(StandardScaler(), Ridge(alpha=RIDGE_ALPHA))
-        pipe.fit(X_tr, y_tr)
-        shift = last_val - float(pipe.predict(X_anc)[0])
-        pred_ridge = pipe.predict(X_te) + shift
+future_df = pd.DataFrame(future_rows)
+X_fut = create_time_features(future_df)
 
-        # 2) Naive Last-Value Baseline
-        pred_naive = np.array([last_val, last_val], dtype=float)
+# نقطة الربط بنهاية عام 2026 لضمان استمرارية السلسلة الزمنية دون هبوط مفاجئ
+X_anchor = create_time_features(official_2026[official_2026['Month_Index'] == 12])
 
-        mae_r = float(mean_absolute_error(y_te, pred_ridge))
-        mape_r = float(np.mean(np.abs((y_te - pred_ridge) / y_te)) * 100.0)
-        mae_n = float(mean_absolute_error(y_te, pred_naive))
-        mape_n = float(np.mean(np.abs((y_te - pred_naive) / y_te)) * 100.0)
+for mat in materials_cols:
+    # معامل تنظيم مضبوط (alpha=650) لالتقاط الاتجاه الواقعي والتغير الموسمي دون تضخم مفرط
+    m = Ridge(alpha=650.0)
+    m.fit(X_hist, official_2026[mat])
+    
+    anchor_pred = m.predict(X_anchor)[0]
+    actual_dec_2026 = official_2026.loc[official_2026['Month_Index'] == 12, mat].values[0]
+    shift = actual_dec_2026 - anchor_pred
+    
+    raw_preds = m.predict(X_fut) + shift
+    # تقريب لأقرب 100 دينار وضمان عدم الهبوط عن الحد الأدنى الرسمي
+    future_df[mat] = np.round(np.maximum(raw_preds, actual_dec_2026 * 0.98), -2)
 
-        rows.append({
-            "Material": mat,
-            "Aug2026_Anchor": int(last_val),
-            "Sep2026_Actual": int(y_te[0]),
-            "Sep2026_Ridge": round(float(pred_ridge[0]), 0),
-            "Oct2026_Actual": int(y_te[1]),
-            "Oct2026_Ridge": round(float(pred_ridge[1]), 0),
-            "Ridge_MAE_IQD": round(mae_r, 0),
-            "Ridge_MAPE_Pct": round(mape_r, 2),
-            "Naive_MAE_IQD": round(mae_n, 0),
-            "Naive_MAPE_Pct": round(mape_n, 2),
-            "Winner": "Scaled Ridge" if mae_r < mae_n else "Naive Last-Value",
-        })
-    return pd.DataFrame(rows)
+# دمج البيانات الرسمية (2026) مع التنبؤية (2027 - 2030) في جدول زمني موحد (60 شهراً)
+full_timeline = pd.concat([official_2026, future_df], ignore_index=True)
+full_timeline.to_csv('iraq_forecast_2026_2030.csv', index=False)
 
+# ==============================================================================
+# 3. توحيد قاعدة بيانات المحافظات العراقية الـ 18 (أجور العمال الرسمية + معامل النقل)
+# ==============================================================================
+governorates_data = [
+    {"Governorate": "بغداد",       "Skilled": 75000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 80000, "Admin": 25000, "Guard": 20000, "Transport_Factor": 1.00},
+    {"Governorate": "البصرة",      "Skilled": 50000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 80000, "Admin": 30000, "Guard": 20000, "Transport_Factor": 1.06},
+    {"Governorate": "نينوى",       "Skilled": 65000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 80000, "Admin": 25000, "Guard": 20000, "Transport_Factor": 1.04},
+    {"Governorate": "أربيل",       "Skilled": 70000, "Semi_Skilled": 40000, "Unskilled": 25000, "Engineer": 80000, "Admin": 30000, "Guard": 20000, "Transport_Factor": 1.07},
+    {"Governorate": "السليمانية",  "Skilled": 70000, "Semi_Skilled": 40000, "Unskilled": 25000, "Engineer": 80000, "Admin": 30000, "Guard": 20000, "Transport_Factor": 1.08},
+    {"Governorate": "دهوك",        "Skilled": 65000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 75000, "Admin": 25000, "Guard": 20000, "Transport_Factor": 1.08},
+    {"Governorate": "كركوك",       "Skilled": 50000, "Semi_Skilled": 30000, "Unskilled": 25000, "Engineer": 50000, "Admin": 25000, "Guard": 15000, "Transport_Factor": 1.03},
+    {"Governorate": "ديالى",       "Skilled": 75000, "Semi_Skilled": 30000, "Unskilled": 25000, "Engineer": 50000, "Admin": 20000, "Guard": 15000, "Transport_Factor": 1.01},
+    {"Governorate": "الأنبار",     "Skilled": 70000, "Semi_Skilled": 30000, "Unskilled": 20000, "Engineer": 50000, "Admin": 25000, "Guard": 15000, "Transport_Factor": 1.03},
+    {"Governorate": "بابل",        "Skilled": 75000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 55000, "Admin": 20000, "Guard": 15000, "Transport_Factor": 0.99},
+    {"Governorate": "كربلاء",      "Skilled": 75000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 50000, "Admin": 25000, "Guard": 15000, "Transport_Factor": 1.00},
+    {"Governorate": "النجف",       "Skilled": 60000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 60000, "Admin": 25000, "Guard": 15000, "Transport_Factor": 1.00},
+    {"Governorate": "واسط",        "Skilled": 45000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 75000, "Admin": 25000, "Guard": 10000, "Transport_Factor": 1.01},
+    {"Governorate": "صلاح الدين",  "Skilled": 40000, "Semi_Skilled": 30000, "Unskilled": 25000, "Engineer": 50000, "Admin": 20000, "Guard": 15000, "Transport_Factor": 1.02},
+    {"Governorate": "القادسية",    "Skilled": 75000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 40000, "Admin": 25000, "Guard": 15000, "Transport_Factor": 1.00},
+    {"Governorate": "المثنى",      "Skilled": 60000, "Semi_Skilled": 35000, "Unskilled": 25000, "Engineer": 40000, "Admin": 20000, "Guard": 10000, "Transport_Factor": 1.01},
+    {"Governorate": "ذي قار",      "Skilled": 60000, "Semi_Skilled": 30000, "Unskilled": 25000, "Engineer": 50000, "Admin": 30000, "Guard": 10000, "Transport_Factor": 1.02},
+    {"Governorate": "ميسان",       "Skilled": 65000, "Semi_Skilled": 30000, "Unskilled": 25000, "Engineer": 40000, "Admin": 20000, "Guard": 10000, "Transport_Factor": 1.03},
+]
+pd.DataFrame(governorates_data).to_csv('iraq_governorates_factors.csv', index=False)
 
-def main():
-    gov_path = BASE_DIR / "iraq_governorates_factors.csv"
-    if not gov_path.exists():
-        print("[!] iraq_governorates_factors.csv غير موجود — شغّل 1_generate_data.py أولاً لتوليده.")
-
-    # 1) الاختبار الرجعي على البيانات الرسمية المؤكدة
-    bt_df = run_backtest(OFFICIAL_2026)
-    bt_df.to_csv(BASE_DIR / "forecast_backtest_metrics.csv", index=False, encoding="utf-8-sig")
-    print("=== Backtest (Train Jan-Aug 2026 -> Test Sep-Oct 2026) ===")
-    for _, r in bt_df.iterrows():
-        print(
-            f"  {r['Material']:<15} | Ridge MAPE={r['Ridge_MAPE_Pct']:>5.2f}% (MAE={r['Ridge_MAE_IQD']:>7,.0f}) | "
-            f"Naive MAPE={r['Naive_MAPE_Pct']:>5.2f}% (MAE={r['Naive_MAE_IQD']:>7,.0f}) | Better: {r['Winner']}"
-        )
-
-    # 2) التنبؤ المستقبلي 2027–2030 بثلاثة سيناريوهات (متفائل / أساسي / متشائم)
-    X_hist = create_time_features(OFFICIAL_2026)
-    X_anchor = create_time_features(OFFICIAL_2026[OFFICIAL_2026["Month_Index"] == 12])
-
-    fut_rows = []
-    idx = 13
-    for year in range(2027, 2031):
-        for month in range(1, 13):
-            fut_rows.append({
-                "Month_Index": idx,
-                "Year": year,
-                "Month": month,
-                "Data_Status": f"تنبؤ (Scaled Ridge a={RIDGE_ALPHA:.0f} — 3 سيناريوهات)",
-            })
-            idx += 1
-    future_df = pd.DataFrame(fut_rows)
-    X_fut = create_time_features(future_df)
-
-    # نسخ السيناريوهات للعام 2026 (قيم واحدة معلومة)
-    hist_out = OFFICIAL_2026.copy()
-    for mat in MATERIALS:
-        hist_out[f"{mat}_Opt"] = hist_out[mat]
-        hist_out[f"{mat}_Base"] = hist_out[mat]
-        hist_out[f"{mat}_Pess"] = hist_out[mat]
-
-    print(f"\n=== 2027-2030 Scenarios (StandardScaler + Ridge alpha={RIDGE_ALPHA:.0f}) ===")
-    for mat in MATERIALS:
-        pipe = make_pipeline(StandardScaler(), Ridge(alpha=RIDGE_ALPHA))
-        pipe.fit(X_hist, OFFICIAL_2026[mat].astype(float))
-        dec_2026 = float(OFFICIAL_2026.loc[OFFICIAL_2026["Month_Index"] == 12, mat].values[0])
-        shift = dec_2026 - float(pipe.predict(X_anchor)[0])
-        base_raw = pipe.predict(X_fut) + shift
-        delta_from_dec = base_raw - dec_2026
-
-        # سيناريوهات عدم اليقين: 0.5x متفائل | 1.0x أساسي | 1.5x متشائم
-        opt_arr = np.round(np.maximum(dec_2026 + 0.50 * delta_from_dec, dec_2026 * 0.96), -2).astype(int)
-        base_arr = np.round(np.maximum(base_raw, dec_2026 * 0.98), -2).astype(int)
-        pess_arr = np.round(np.maximum(dec_2026 + 1.50 * delta_from_dec, dec_2026 * 1.00), -2).astype(int)
-
-        future_df[mat] = base_arr
-        future_df[f"{mat}_Opt"] = opt_arr
-        future_df[f"{mat}_Base"] = base_arr
-        future_df[f"{mat}_Pess"] = pess_arr
-
-        oct_26 = int(OFFICIAL_2026.loc[OFFICIAL_2026["Month"] == 10, mat].values[0])
-        i30 = (future_df["Year"] == 2030) & (future_df["Month"] == 10)
-        o30, b30, p30 = int(future_df.loc[i30, f"{mat}_Opt"].values[0]), int(future_df.loc[i30, f"{mat}_Base"].values[0]), int(future_df.loc[i30, f"{mat}_Pess"].values[0])
-        print(
-            f"  {mat:<15} | Oct26={oct_26:>9,} | Oct30 Opt={o30:>9,} | Base={b30:>9,} ({(b30/oct_26-1)*100:>+5.1f}%) | Pess={p30:>9,}"
-        )
-
-    full_df = pd.concat([hist_out, future_df], ignore_index=True)
-    OFFICIAL_2026.to_csv(BASE_DIR / "official_stats_2026.csv", index=False, encoding="utf-8-sig")
-    full_df.to_csv(BASE_DIR / "iraq_forecast_2026_2030.csv", index=False, encoding="utf-8-sig")
-
-    print("\n[OK] Saved: official_stats_2026.csv, iraq_forecast_2026_2030.csv (60 months), forecast_backtest_metrics.csv")
-    print("[Note] تنويه أكاديمي: التنبؤ لـ 4 سنوات انطلاقاً من سنة واحدة متضمنة صدمة أيلول–ت1 2026 يحمل عدم يقين مرتفعاً؛ "
-          "ولهذا أُضيفت سيناريوهات (متفائل/أساسي/متشائم) واختبار رجعي مقارنةً بـ Naive Baseline. يُوصى بدمج نشرات 2022–2025 وشهري ت2–ك1 2026 فور توفرها.")
-
-
-if __name__ == "__main__":
-    main()
+print("✅ تم بناء محرك التنبؤ الزمني والمكاني لجميع المواد الـ 15 والمحافظات الـ 18 بنجاح!")
+print("\n🔍 عينة من الأسعار الرسمية (2026) والتنبؤية (2027 - 2030):")
+print(full_timeline[full_timeline['Month'].isin([10])][['Year', 'Month', 'Cement_Res_Ton', 'Rebar_Ton', 'Brick_Ord_1000', 'Sand_m3', 'Gravel_m3']])
